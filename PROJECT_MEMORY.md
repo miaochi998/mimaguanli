@@ -78,6 +78,24 @@
 - DockerHub token 未配（用户侧操作）
 - 运维 Q1~Q5 未确认：源码如何送达 .10（无 SSH）、/srv/pm/data 权限与 uid=10001、能否设 TZ、.10 上 docker build 能否访问 crates.io、Caddy 是否已配 reverse_proxy pm-app:8080
 - 未写任何应用代码；下一步 M1 密码学地基（pm-crypto + 测试向量）
+- [2026-11-30 20:15] [工作记录] M1 完成：pm-crypto 30 项测试全绿，CI 通过 — 回合 10 完成 M1 密码学地基，commit fe942c6 已推送，GitHub Actions 两个 job 全绿。
+
+交付：crates/pm-crypto（v0.1.0）
+- kdf.rs：Argon2id（m=65536KiB/t=3/p=1）派生 MK + HKDF-SHA256 六种用途隔离（auth/enc/cache/recovery/recovery-proof/spacekey-kek）
+- aead.rs：XChaCha20-Poly1305，统一封装头 version(1)||nonce(24)||ciphertext+tag；提供 seal/open（带头）与 seal_raw/open_raw（裸，供 wrap 用）
+- wrap.rs：空间密钥 ECIES 封装，blob = version||eph_pk(32)||nonce(24)||ct(48)，WRAP_LEN=105
+- keypair.rs：X25519 密钥对与 ECDH
+- aad.rs：AAD 用 2 字节长度前缀构造，消除拼接歧义
+- examples/gen_vectors.rs：生成跨端测试向量
+- tests/vectors.rs + tests/vectors.json：跨端一致性契约
+
+测试：24 单元 + 5 向量 + 1 doctest = 30 项全绿。CI：fmt + clippy -D warnings + test + innerHTML 安全门禁，全部通过。
+
+双重审查产出（真实修复，非走过场）：
+1. aead::open_raw 对「短于 TAG_LEN」的输入返回 DecryptFailed，语义错误——这种情况是数据损坏/版本错乱（MalformedCiphertext），只有长度合法而认证失败才可能是攻击。已区分。
+2. AAD 前缀与 HKDF info 原先共用字符串（pm/spacekey/v1 同时作派生标签和认证前缀）。这种混用不会报错，只会悄悄削弱认证。已拆为 pm/spacekey-aad/v1 与 pm/recovery-blob/v1，并同步修正 docs/03 §3.2。
+
+环境事实补充：DockerHub token secret 已由用户配置成功；用户已在 macOS 上开启允许任何来源并执行 sudo spctl --master-disable；Web 端确定使用独立域名 mima.bonnei.com。
 
 ## 经验教训 Lessons Learned
 
@@ -122,18 +140,37 @@
 7. 加密测试向量是唯一能防「两个实现各自自测通过但互相解不开」的手段，任何加密改动必须重生成向量。
 
 适用范围：千级数据、十人团队、单管理员、桌面优先。数据量上到十万级则应重新评估内存全量解密方案。
+- [2026-11-30 20:15] [经验教训] 加密实现四条经验：AAD与HKDF标签不可共用、错误类型必须区分、AAD防歧义、中文标识符无空格 — 加密 crate 实现阶段的四条可复用经验：
+
+1. AAD 前缀与 HKDF info 绝不可共用同一字符串。二者语义完全不同（一个用于认证上下文、一个用于密钥派生），共用不会导致任何报错，只会在某次重构时被误用，静默削弱认证强度。约定：AAD 一律带 `-aad` 或 `-blob` 后缀（pm/spacekey-aad/v1、pm/recovery-blob/v1），HKDF info 保持简短用途名。
+
+2. 解密失败的错误类型必须区分「格式错误」与「认证失败」。密文短于认证标签 = 数据损坏或版本错乱（MalformedCiphertext）；长度合法但认证不过 = 可能是攻击（DecryptFailed）。混为一谈会让线上排障无法判断是「数据坏了」还是「有人在动手脚」。
+
+3. AAD 构造必须防拼接歧义。直接 concat 多字段时 ("ab","c") 与 ("a","bc") 产生相同字节。用 2 字节小端长度前缀逐字段编码，并用单元测试断言这两种情况不相等。
+
+4. Rust 支持 Unicode 标识符，但**标识符内不能有空格**。写中文测试函数名时「每次加密的 nonce 都不同」会被解析成两个 token 导致编译错误。中文函数名必须连写或改用下划线。
+
+另：测试向量的生成器要放在 examples/ 而不是 tests/，用 `cargo run --example gen_vectors > tests/vectors.json` 生成，向量文件必须入库（它是三端契约）。
+
+适用范围：任何需要多端（原生/WASM/移动端）共用加密实现的项目。
 
 ## 行动指南 Action Guide
 
-- [2026-11-30 16:22] [行动指南] 下一步：等 4 项外部确认；确认后 git init + 从 pm-crypto 开始编码 — 设计阶段已完成（回合 7），7 份文档落地于 docs/（README + 01~07），未写任何代码。原「等运维AI回提问单」已解除。
+- [2026-11-30 16:22] [行动指南] 下一步：M2 服务端骨架（M1 已完成，CI 全绿） — M1 已完成（回合 10，commit fe942c6），CI 全绿。原「等 4 项外部确认」已解除（确认后已直接开工）。
 
-当前阻塞，均为外部确认项：
-1. 运维侧 Q1：源码如何送达 192.168.2.10（无 SSH）→ 决定用 Dockerfile 由运维构建，还是本地 buildx 构建后 docker save tar 交付。
-2. 运维侧 Q4：.10 上 docker build 能否访问 crates.io（外网受限则 Rust 依赖拉不下来，只能走本地 tar）。
-3. 运维侧 Q2/Q3/Q5：/srv/pm/data 的 owner 与权限（容器 uid=10001 需可写）、能否设 TZ=Asia/Shanghai、Caddy 是否已配 reverse_proxy pm-app:8080。
-4. 用户侧：是否有 Apple Developer 账号（macOS 签名 + 公证）。没有则 9 台 Mac 装包会被 Gatekeeper 拦成「已损坏」，需人工逐台绕行。
+当前进度：M1 ✅ → 下一步 M2 服务端骨架。
 
-下一步动作（已向用户提议，等待同意）：
-1. git init（当前目录不是 git 仓库）。
-2. 从 pm-crypto 密码学地基开始写代码——这是唯一一处写错会让全部数据永久打不开的地方，需先做测试向量。
-3. 优先做纵向切片而非按里程碑顺序：粘贴一张卡 → 保存 → 搜索 → 查看，真加密真同步，第 2 周交用户验证「粘贴建卡够不够顺」。
+M2 目标（验收标准）：建库/迁移 + `/healthz` + 注册 + 登录 + 会话，能用 curl 走完「注册 → 登录 → 拿到空间列表」。
+M2 起必须遵守的已定约束：
+- 增量同步游标用全局单调递增 seq（见 docs/02 §1.2），不用时间戳
+- 服务端只存密文，且代码里不得引用任何解密接口（docs/06 §2 分层规则）
+- 请求体上限 10 MiB、单请求 60s，分页每页 200 条
+- 日志 stdout JSON，绝不打印 body/token/auth_key/密文（docs/03 §11）
+
+仍待运维处理（非阻塞，但发版前必须完成）：
+1. 证书重新签发，加入 mima.bonnei.com（现有仅 app.bonnei.com 单域名）
+2. Caddy 加 site block，反代到同一个 pm-app:8080
+3. Q1/Q4：源码如何送达 .10、.10 构建时能否访问 crates.io
+4. Q5：Caddy 是否已配 reverse_proxy pm-app:8080
+
+CI 已知小瑕疵：actions/checkout@v4 在 runner 上触发 Node.js 20 弃用警告，不影响通过，可择机升到 v5。

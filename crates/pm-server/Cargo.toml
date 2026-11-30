@@ -1,0 +1,43 @@
+[package]
+name = "pm-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "mimaguanli 服务端：只存密文的零知识后端"
+
+[[bin]]
+name = "pm-server"
+path = "src/main.rs"
+
+[dependencies]
+pm-crypto = { path = "../pm-crypto" }
+
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["trace", "timeout", "fs"] }
+
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+base64.workspace = true
+
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+
+# 服务端只需要「哈希」这一半能力：对 auth_key / recovery_proof 做二次哈希。
+# 刻意不依赖 chacha20poly1305 / x25519-dalek —— 服务端不允许有解密能力。
+argon2 = "0.5"
+rand = "0.8"
+sha2 = "0.10"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full", "test-util"] }
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+uuid = { version = "1", features = ["v4"] }
