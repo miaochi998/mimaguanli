@@ -1,0 +1,60 @@
+# ---- OS ----
+.DS_Store
+Thumbs.db
+
+# ---- Rust ----
+target/
+**/*.rs.bk
+Cargo.lock.bak
+
+# ---- Node / 前端 ----
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# ---- Tauri ----
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+
+# ---- 构建产物 ----
+build/
+release/
+*.dmg
+*.msi
+*.exe
+*.apk
+*.aab
+*.tar
+*.tar.gz
+
+# ---- 密钥与凭据（绝对不许入库）----
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+!docker/*.pem.example
+.env
+.env.*
+!.env.example
+secrets/
+credentials*.md
+
+# ---- 数据库与数据 ----
+*.db
+*.db-wal
+*.db-shm
+*.pmenc
+data/
+backup/
+
+# ---- 编辑器 ----
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# ---- 本地日志 ----
+*.log
+logs/

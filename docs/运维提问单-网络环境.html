@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>密码管理应用 · 网络环境提问单（转发给运维 AI）</title>
+<style>
+  :root { --fg:#1a1a1a; --muted:#666; --line:#e3e3e3; --accent:#2563eb; --bg:#fafafa; }
+  * { box-sizing: border-box; }
+  body {
+    margin:0; padding:24px 16px 64px;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    color:var(--fg); background:var(--bg); line-height:1.7;
+  }
+  .wrap { max-width: 860px; margin:0 auto; }
+  h1 { font-size:20px; margin:0 0 6px; }
+  .sub { color:var(--muted); font-size:13px; margin:0 0 18px; }
+  .bar {
+    position:sticky; top:0; z-index:10;
+    display:flex; gap:12px; align-items:center;
+    padding:12px 0; margin:0 0 14px;
+    background:var(--bg);
+  }
+  button {
+    font-size:15px; font-weight:600; color:#fff; background:var(--accent);
+    border:none; border-radius:8px; padding:12px 22px; cursor:pointer;
+    transition:background .15s, transform .05s;
+  }
+  button:hover { background:#1d4ed8; }
+  button:active { transform:scale(.98); }
+  button.ok { background:#16a34a; }
+  .hint { font-size:12px; color:var(--muted); }
+  pre {
+    margin:0; padding:20px 22px;
+    background:#fff; border:1px solid var(--line); border-radius:10px;
+    white-space:pre-wrap; word-break:break-word;
+    font-family:"SF Mono",Menlo,Consolas,"PingFang SC",monospace;
+    font-size:13px; line-height:1.75;
+    user-select:text; -webkit-user-select:text;
+  }
+  #src { position:absolute; left:-9999px; top:0; }
+  @media (max-width:520px){ pre{font-size:12.5px; padding:16px;} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>网络环境提问单 · 密码管理应用</h1>
+  <p class="sub">点下方按钮复制全文，粘贴给服务器运维 AI。共 6 组 30 个问题，其中 A 组与 C 组会直接决定客户端架构，请让对方优先回答。</p>
+
+  <div class="bar">
+    <button id="copyBtn">复制全部</button>
+    <span class="hint" id="hint">复制后到另一个会话里粘贴即可</span>
+  </div>
+
+  <textarea id="src" readonly>你是服务器运维 AI。我是「密码管理应用」项目的开发者，客户端代码由我写，服务器部署与网络由你维护。为了不做返工，我需要你按编号逐条回答下面的问题——它们都是会直接影响客户端实现的接口约定，含糊的答案我只能自己猜，猜错就得重做。
+
+已知、不必再确认的：服务器有真公网 IP、DDNS 已在用、51820/UDP 可达。
+
+回答要求：每条给具体结论和数值，不要只写「支持/不支持」。例如不要写「有限速」，要写「限速 X 次/分钟、并发上限 Y」；不确定的写「不确定，需实测」，但不要省略编号。
+
+────────────────────────────
+A 组：访问路径（阻塞开发，请先答这组）
+────────────────────────────
+A1. 外网客户端最终访问的地址是什么？是 https://<域名>:443 吗？请给出确切域名。
+A2. 公网 443 有没有做端口转发？也就是说，不连 WireGuard、只用手机流量，能否直接访问到应用？
+A3. 内网（办公室/仓库直连）和外网（WireGuard）访问时，客户端用的是同一个域名吗？还是必须用两个不同地址？如果是同一域名，内网 DNS 和公网 DNS 分别把它解析到哪里？
+A4. WireGuard 连上后，客户端的 DNS 会被指到内网 DNS 吗？该域名能正常解析吗？
+A5. 能否给应用一个独立子域（如 app.xxx）？后续是否允许再拆 api.xxx 之类。
+
+────────────────────────────
+B 组：TLS 证书（决定客户端信任策略）
+────────────────────────────
+B1. 证书签发的域名列表是什么？是否包含通配符 *？
+B2. 是否保证长期只用 Let's Encrypt 公信证书、不会切换到自签或内网 CA？
+B3. 证书续期失败有没有告警？Caddy reload 失败会不会导致 TLS 直接中断？
+B4. 你建议客户端做证书固定（certificate pinning）吗？我的倾向是不做——90 天轮换的证书一旦某次续期出错，pinning 会让所有客户端永久失联。请明确表态。
+
+────────────────────────────
+C 组：反向代理行为（客户端最容易踩坑的地方）
+────────────────────────────
+C1. Caddy 是否完整透传 WebSocket / SSE / HTTP2？idle timeout 是多少？我能不能做长连接实时同步，还是必须轮询？
+C2. 请求体最大尺寸、单请求超时分别是多少？
+C3. 有没有 UA 过滤、WAF、机器人拦截？桌面客户端（Tauri）的 UA 不是浏览器 UA，会不会被直接拦掉？
+C4. 反向代理层有没有限速（每分钟请求数、并发连接上限）？具体阈值是多少？我需要据此设计首次全量同步和批量导入的并发与退避。
+C5. 维护、证书续期、容器重启时会出现几秒的 502 吗？大概多久？我要据此设计重试策略。
+C6. 服务不可用或维护中时，返回什么状态码？
+
+────────────────────────────
+D 组：认证、时间与限速
+────────────────────────────
+D1. 登录失败的限制放在哪一层（反代 / 防火墙 / 应用）？阈值和封禁时长是多少？如果放在反代，客户端自动重试会不会把自己锁死？
+D2. 服务器 NTP 同步状态是否正常？系统时区是 UTC 还是本地时间？TOTP 两步验证对时间漂移很敏感，超过 30 秒会全员验证失败。
+D3. 你建议加 mTLS（客户端证书）作为第二道防线吗？如果加，证书由谁签发、怎么分发到 9 台设备、有效期多久、如何吊销？
+
+────────────────────────────
+E 组：运行时与交付流程
+────────────────────────────
+E1. 服务器 CPU 架构是 amd64 还是 arm64？（决定我构建哪个架构的镜像）
+E2. 我能自定义应用容器的 Docker Compose 吗？可挂载路径有什么限制（是否仍受飞牛「只能选共享目录」的限制）？
+E3. 应用数据卷落在 SSD 还是 HDD？容器的 CPU / 内存 / 磁盘配额是多少？
+E4. 交付流程：我代码写完后，由谁、用什么方式部署？我推镜像到镜像仓库？还是把 compose 文件交给你？还是给我 SSH 让我自己部署？
+E5. 我能否查看应用容器日志？日志保留多久？客户端同步出问题时我通过什么方式排查？
+E6. 应用容器允许出站网络吗（比如发告警 Webhook、邮件通知）？还是完全禁止出站？
+
+────────────────────────────
+F 组：可靠性与安全边界
+────────────────────────────
+F1. 服务器有 UPS 吗？断电后能撑多久？
+F2. 家宽断线时 WireGuard 就全断了，有没有备用链路（4G 路由）？切换需要多久？
+F3. DDNS 更新频率和记录 TTL 是多少？公网 IP 变化后客户端一般多久能恢复？
+F4. 备份现状：是否用 VACUUM INTO + 每日打包？存放在哪、保留多久、有无异地或离线副本？备份介质本身加密了吗？
+F5. 能否配合做一次恢复演练：我远程取一份备份在本地解密验证，确认备份真的可用？
+F6. 公网暴露端口清单是什么？Vaultwarden 时期的容器和端口是否已彻底清理？
+F7. 能登录服务器的是哪几个人？SSH 是否已禁用密码登录、改过端口、启用 fail2ban？
+F8. 有没有宕机告警？服务挂了能通知到人吗？走什么渠道？
+F9. 系统侧日志保留多久？
+
+────────────────────────────
+优先级说明
+────────────────────────────
+若时间有限，请按此顺序回答：
+第一优先（直接决定架构）：A1 A2 A3 C1 C3 C4 D1 E1 E4
+第二优先（影响体验与安全）：B4 C2 C5 D2 D3 E2 E5
+其余为确认项，可简答。</textarea>
+
+  <pre id="view"></pre>
+</div>
+
+<script>
+(function () {
+  var src = document.getElementById('src');
+  var view = document.getElementById('view');
+  var btn = document.getElementById('copyBtn');
+  var hint = document.getElementById('hint');
+
+  view.textContent = src.value;
+
+  function done() {
+    btn.textContent = '已复制 ✓';
+    btn.classList.add('ok');
+    hint.textContent = '已复制 ' + src.value.length + ' 字符，去粘贴吧';
+    setTimeout(function () {
+      btn.textContent = '复制全部';
+      btn.classList.remove('ok');
+      hint.textContent = '复制后到另一个会话里粘贴即可';
+    }, 2600);
+  }
+
+  function fallbackCopy() {
+    var ta = document.createElement('textarea');
+    ta.value = src.value;
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    if (ok) { done(); } else {
+      hint.textContent = '浏览器拒绝了自动复制，请手动全选下方文本（⌘A / Ctrl+A）后复制';
+    }
+  }
+
+  btn.addEventListener('click', function () {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(src.value).then(done, fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
+  });
+})();
+</script>
+</body>
+</html>
