@@ -1,0 +1,50 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  rust:
+    name: Rust（格式 / 静态检查 / 测试）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装工具链
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: 缓存依赖
+        uses: Swatinem/rust-cache@v2
+
+      - name: 格式检查
+        run: cargo fmt --all --check
+
+      - name: Clippy（警告即失败）
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: 测试（含跨端加密测试向量）
+        run: cargo test --workspace
+
+  forbid-innerhtml:
+    name: 安全门禁（禁止 innerHTML 渲染卡片内容）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 检查 innerHTML 使用
+        run: |
+          # 规则 W3（docs/08 §3.1）：卡片内容是用户粘贴的任意文本，
+          # 一旦用 innerHTML 渲染就是 XSS，密钥会被偷走。
+          if grep -rn --include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx' \
+               -E 'innerHTML|dangerouslySetInnerHTML' apps/ 2>/dev/null; then
+            echo "::error::检测到 innerHTML 用法。卡片内容必须用 textContent 渲染（规则 W3）。"
+            exit 1
+          fi
+          echo "通过：未发现 innerHTML 用法"

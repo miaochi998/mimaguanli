@@ -166,6 +166,28 @@ ENTRYPOINT ["/usr/local/bin/pm-server"]
 - `/healthz` → 健康检查
 - 服务端负责下发 CSP / `X-Content-Type-Options` 等安全头（见 08 §3.1 W1/W6）
 
+### 4.2 Caddy 需要两个站点（同一容器）
+
+```caddyfile
+{
+    admin 0.0.0.0:2019
+}
+
+app.bonnei.com {
+    tls /certs/fullchain.pem /certs/privkey.pem
+    reverse_proxy pm-app:8080
+}
+
+mima.bonnei.com {
+    tls /certs/fullchain.pem /certs/privkey.pem
+    reverse_proxy pm-app:8080          # 同一个容器，Web 端同源
+}
+```
+
+证书文件必须同时覆盖两个域名（重新签发，见 08 §8.3）。
+
+> 如果暂时不想动证书，也可以**先只用 `app.bonnei.com`**（浏览器打开 `https://app.bonnei.com/` 即是 Web 端，完全同源）。`mima.bonnei.com` 作为后续优化，不阻塞第一版。**我在实现上两种都支持，纯配置差异。**
+
 ---
 
 ## 5. Portainer 部署（生产环境 .10）

@@ -150,3 +150,47 @@ Web 端与桌面端使用**完全相同**的 `/api/v1`。差异只在客户端�
 | 危险操作 | 允许 | 服务端按 `device.type=web` **直接拒绝**（不是靠前端隐藏按钮） |
 
 > 最后一条是关键：**Web 端能不能做高危操作，由服务端拒绝，不由前端藏按钮。** 前端隐藏只是体验，服务端拒绝才是安全。
+
+---
+
+## 8. 域名规划（用户已确认：Web 用独立域名）
+
+| 用途 | 域名 | 反代目标 |
+|---|---|---|
+| 桌面 / 安卓 API | `https://app.bonnei.com/api/v1` | `pm-app:8080` |
+| **Web 端（页面 + 自己的 API）** | `https://mima.bonnei.com/` 与 `/api/v1` | **同一个** `pm-app:8080` |
+
+### 8.1 为什么这样就没有 CORS
+
+两个域名都指向**同一个 `pm-app` 容器**。Web 端浏览器访问的是 `mima.bonnei.com`，它发起的 API 请求打到 `mima.bonnei.com/api/v1`——**页面与请求同源**，同源策略根本不触发，不需要 `Access-Control-*` 任何配置。
+
+桌面端和安卓是原生 HTTP 客户端，不受同源策略约束，用 `app.bonnei.com` 直连即可。
+
+**结论：不需要在服务端开 CORS。** 如果有人发现需要 CORS，说明域名规划错了。
+
+### 8.2 服务端是否需要校验 Host
+
+- 默认：**不校验**（两个域名都要能进）。
+- 可选加固：`PM_ALLOWED_HOSTS` 环境变量做白名单，防止 Host 头注入。第一版建议开启，值为 `app.bonnei.com,mima.bonnei.com`。
+
+### 8.3 证书必须先升级（阻塞项）
+
+现有证书 `CN=app.bonnei.com`，**单域名、无通配符**。加入 `mima.bonnei.com` 之前必须重新签发，否则浏览器报证书不匹配，Web 端直接不可用。
+
+运维侧操作（二选一）：
+
+```bash
+# 方式一：多域名（推荐，证书紧凑）
+acme.sh --issue --server letsencrypt \
+  -d app.bonnei.com -d mima.bonnei.com \
+  --dns dns_dp --dnssleep 15
+
+# 方式二：通配符（以后加域名免再签）
+acme.sh --issue --server letsencrypt \
+  -d '*.bonnei.com' -d bonnei.com \
+  --dns dns_dp --dnssleep 15
+```
+
+同时需要：
+1. DNS 增加 `mima` 的解析（WG 内网 DNS 指向 `192.168.2.10`；公网 DNS 按现有方案）
+2. Caddy 增加一个 site block（见 09 §4.2）
