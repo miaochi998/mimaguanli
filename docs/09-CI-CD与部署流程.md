@@ -1,6 +1,7 @@
 # 09 · CI/CD 与发布部署流程
 
-> 状态：已定稿（2026-11-30）
+> 状态：已实现（2026-12-01）。`release.yml` / `docker/Dockerfile` / `scripts/set-version.sh` /
+> `docker/docker-compose.yml` 均已落地，详见 §9 实现记录。
 > 决策变更：**不设独立测试服务器**，开发环境验证通过后直接部署生产环境（192.168.2.10）。本文因此补上「无预发环境」的风险控制。
 
 ---
@@ -301,3 +302,39 @@ Portainer → Stacks → pm → Editor → 改 image tag → Update the stack
 | 5 | macOS 签名方式（ad-hoc / 开发者账号） | ⏳ 待确认 |
 | 6 | 安卓 keystore 生成与保管 | 发版前生成，用户离线保存 |
 | 7 | Caddy 是否已配 `reverse_proxy pm-app:8080` | ⏳ 待运维确认 |
+
+
+---
+
+## 9. 实现记录（M8，2026-12-01）
+
+### 9.1 实际文件
+
+| 文件 | 作用 |
+|---|---|
+| `.github/workflows/release.yml` | tag `v*` 触发：镜像 → DockerHub，三端产物 → GitHub Release |
+| `docker/Dockerfile` | 四阶段：wasm-builder → web-builder → server-builder → debian-slim 运行时 |
+| `docker/docker-compose.yml` | Portainer 堆栈（独立堆栈 + 外部网络 `pm_pm-net`） |
+| `scripts/set-version.sh` | tag → 各处清单文件（含 Android versionCode 换算） |
+| `.dockerignore` | 裁掉 target / node_modules / android / 本地 wasm 产物 |
+| `CHANGELOG.md` | 发版说明的来源 |
+
+### 9.2 两个实际踩到的问题
+
+**① pnpm 的「最小发布年龄」策略**
+`pnpm install --frozen-lockfile` 在 Docker 里失败，提示 lockfile 里的某些包
+「published within the minimumReleaseAge cutoff」。本地没有该策略，Docker 里的
+pnpm 默认开启。解法：`--config.minimum-release-age=0`，并在两个
+package.json 里加 `packageManager: pnpm@10.23.0` 锁定版本。
+
+**② 本地无法验证 linux/amd64 镜像**
+开发机是 arm64，buildx 构建 amd64 需要 qemu 模拟，Rust 编译 20 分钟仍无进展。
+**验证策略：本地用原生架构验证 Dockerfile 逻辑（COPY 路径、wasm-pack、vite、
+cargo 能否跑通），amd64 的正确性交由 CI（原生 x86 runner）保证。**
+
+### 9.3 未完成项
+
+- 安卓 APK 目前用 **debug 签名**（可直接安装验证）。正式签名需要先生成 keystore
+  并作为 GitHub Secret 注入，见 docs/10 §7。
+- Windows / macOS 产物未做代码签名（macOS 用 ad-hoc），首次打开可能需要
+  用户手动放行，已在 Release 说明里写明。

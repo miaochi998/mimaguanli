@@ -26,7 +26,7 @@ WORKDIR /app
 
 # 先装依赖，利用层缓存
 COPY apps/web/package.json apps/web/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile --config.minimum-release-age=0
 
 COPY apps/web/ ./
 # WASM 产物由上一阶段生成（不放进 git）
