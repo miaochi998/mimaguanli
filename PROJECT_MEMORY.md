@@ -113,6 +113,20 @@
 双重审查修复三处实质问题：kdf_params 未校验强度（见 lessons）、enc_master_for_recovery 未查长度、登录失败未写审计。可优化项：me 重复用户查询字段映射，抽出 USER_COLUMNS + map_user_row。
 
 文档同步（先改文档后改代码，遵守规则 1）：docs/03 §5 会话「滑动续期」改为「固定 12 小时」；§11 登录限速描述改为失败计数锁定。
+- [2026-12-01 09:08] [工作记录] M3 完成：空间/成员/卡片/同步/轮换/审计，32 测试全绿 — 回合 14 完成 M3 服务端业务，commit 9971de3 已推送，CI 通过。
+
+交付（crates/pm-server 新增四个路由模块）：
+- spaces.rs：空间创建（仅管理员 + UUID 校验）/改名（乐观锁 base_seq）/软删除/列表；成员授权、改角色、撤权（只写 revoked_at + 新 seq，不删行）；密钥轮换四步事务（begin 锁定并清除 item_history → items 分片 ≤100 条 → members 重分发 → commit / abort）
+- items.rs：卡片创建（幂等）、更新（乐观锁 409 并带回 server_blob_enc 供用户对比）、删除（软删 + 清历史）、历史版本（保留最近 20 条）
+- sync.rs：/sync/changes 四类实体 + next_seq + has_more（每类各 limit，共用游标）；/sync/state；/sync/stream SSE（5s 探测序号、30s 心跳）
+- audit.rs：管理员查询（from/to/actor/space/item 过滤 + 分页）+ 客户端上报（白名单 view.secret / copy.secret）
+- users.rs：管理员创建成员（复用 KDF 强度校验与二次哈希）、启停（停用即作废全部 session）
+
+测试：7 单元 + 14 认证集成 + 11 空间/卡片/同步集成 = 32 项。测试辅助抽到 tests/common/mod.rs（TestApp/send/post_json/put_json/patch_json/post_auth/get_with_token/delete_with_token/register_body/login_body_for/setup/setup_logged_in/create_member/create_space/create_item）。
+
+双重审查修复（严重）：轮换 commit 只校验卡片 key_version，未校验成员 key_version。若先 commit 而成员仍持旧封装，他解不开任何新数据，而服务端数据完整、状态正常、无错误日志——属静默损坏。已补「仍有成员 key_version < new_key_version 则 409」校验。
+
+服务端完成度：33/40 端点。未做（均 P1）recover、change-password、TOTP 三接口、users reset。
 
 ## 经验教训 Lessons Learned
 
@@ -181,29 +195,38 @@
 4. 防御性细节：prelogin 这类「按邮箱查」的接口必须对未注册邮箱返回假数据而非 404，否则可用于枚举公司内谁注册了账号。登录时对不存在的用户也要跑一次等耗时的假验证，避免响应时间泄露账号是否存在。
 
 附带：clippy 的 let_unit_value 会拦住 `let x = ...` 后接 `let _ = x;` 的写法，直接去掉绑定即可。
+- [2026-12-01 09:08] [经验教训] 轮换五条经验：commit 必须双校验、轮换期锁定写入、建卡幂等、撤权不删行 — 服务端业务阶段的五条经验：
+
+1. 密钥轮换的 commit 必须同时校验两件事：数据已全部重加密 + 所有未撤销成员已收到新密钥封装。只校验前者会造成静默损坏——服务端数据完整、状态正常、日志无异常，但某个成员打开客户端会看到全部卡片解密失败，而你根本不知道该怀疑谁。这是「看起来一切正常」类缺陷的典型。
+
+2. 轮换期间必须锁定写入（space.locked=1，写请求返回 423）。否则轮换中用旧密钥加密的新卡片，commit 后永久解不开。
+
+3. 卡片创建要幂等：客户端生成 UUID 作为主键 + INSERT OR IGNORE + 冲突时回读已有 seq。网络超时重试才不会产生重复卡片。
+
+4. 撤权不能删行，只写 revoked_at + 分配新 seq。客户端靠这条记录感知「我被踢了」，从而立刻清掉本地明文与空间密钥。删行的话客户端永远不知道。
+
+5. Rust 字节字符串字面量 b"..." 只接受 ASCII，中文必须写成 "中文".as_bytes()，否则编译报 non-ASCII character in byte string literal。
+
+另：集成测试超过两个文件时，立即把辅助抽到 tests/common/mod.rs（配 `mod common;` 与 `#![allow(dead_code)]`），否则复制粘贴会让测试本身成为负债。
 
 ## 行动指南 Action Guide
 
-- [2026-11-30 16:22] [行动指南] 下一步：M3 服务端业务（M2 已完成，21 测试全绿） — M2 已完成（回合 12，commit 97b791b），21 项测试全绿，CI 通过。原 M2 计划已全部落地。
+- [2026-11-30 16:22] [行动指南] 下一步：M4 客户端核心（M3 已完成，32 测试全绿） — M3 已完成（回合 14，commit 9971de3），32 项测试全绿，CI 通过。
 
-当前进度：M1 ✅ M2 ✅ → 下一步 M3 服务端业务。
+当前进度：M1 ✅ M2 ✅ M3 ✅ → 下一步 M4 客户端核心。
 
-M3 范围（最大里程碑）：
-- 空间 CRUD（POST/GET/PATCH/DELETE /spaces）
-- 成员授权/撤权/改角色（space_member，含自己被撤销的记录要返回）
-- 卡片 CRUD + 乐观锁 base_seq → 409
-- 增量同步 GET /sync/changes?since=&limit=（四类实体：items/tombstones/spaces/members + next_seq + has_more）
-- SSE /sync/stream（30s 心跳）
-- 空间密钥轮换四步事务（begin/items/chunks/members/commit/abort），期间 space.locked=1，commit 时清除 item_history
-- 审计查询 GET /audit
+服务端已实现 33/40 个端点（见 docs/04）。尚缺且属 P1：POST /auth/recover、POST /auth/change-password、TOTP 三接口、POST /users/{id}/reset。这些不阻塞客户端开发。
 
-M3 必须遵守的已定约束：
-- 同步游标用全局 seq（db::next_seq / current_seq 已实现）
-- 每页 200 条，单卡密文上限 64 KiB（10 MiB 请求体限制下）
-- Web 端（device_type=web）的高危操作由**服务端**返回 403，不靠前端藏按钮
-- 撤销成员不删行，只写 revoked_at + 新 seq
+M4 范围：
+1. `pm-core`（纯逻辑、无 IO）：粘贴解析状态机（标题/分组/字段/类型推断）、打码规则、搜索（归一化 + 拼音首字母 + 多词 AND）、容量估算
+2. `pm-client-core`：Vault 状态机、增量同步（拉取/合并/冲突）、加密本地缓存（cache.pmenc，原子写）、空间密钥解封装
+3. 验收：终端里跑通「粘贴一张卡 → 加密上传 → 重新拉下来 → 搜索命中」
 
-仍待运维（非阻塞，发版前必须完成）：
-1. 证书重新签发加入 mima.bonnei.com（现有仅 app.bonnei.com）
-2. Caddy 加 site block 指向同一个 pm-app:8080
-3. Q1/Q4/Q5：源码送达方式、.10 能否访 crates.io、Caddy 是否已配 reverse_proxy
+M4 必须遵守：
+- 离线只读、不做离线编辑（冲突代价过高，docs/03 §9.4）
+- fields 不落盘，只存 raw_text，启动时重新解析
+- space_key 绝不写入缓存文件
+- 缓存写入用临时文件 + rename 原子替换
+- 搜索在内存做，不上 FTS5；千级数据 < 10ms
+
+之后：M5 桌面 UI → M6 Web → M7 安卓 → M8 CI/CD → M9 联调打包 → M10 安全收尾。
