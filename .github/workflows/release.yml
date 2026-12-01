@@ -44,6 +44,8 @@ jobs:
   # 桌面端 macOS（universal）
   # ---------------------------------------------------------------------------
   desktop-macos:
+    permissions:
+      contents: write
     name: 桌面端 → macOS dmg
     runs-on: macos-14
     # 私有仓库的 macOS runner 需要付费额度，免费账户上会被立即取消。
@@ -91,6 +93,8 @@ jobs:
   # 桌面端 Windows
   # ---------------------------------------------------------------------------
   desktop-windows:
+    permissions:
+      contents: write
     name: 桌面端 → Windows msi
     runs-on: windows-latest
     steps:
@@ -134,6 +138,8 @@ jobs:
   # 安卓
   # ---------------------------------------------------------------------------
   android:
+    permissions:
+      contents: write
     name: 安卓 → APK
     runs-on: ubuntu-latest
     steps:
