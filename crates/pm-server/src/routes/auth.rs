@@ -14,7 +14,6 @@ use axum::{
     response::IntoResponse,
     Json,
 };
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -22,6 +21,10 @@ use std::net::SocketAddr;
 
 use crate::db;
 use crate::error::{AppError, AppResult};
+use crate::routes::common::{
+    b64_decode, b64_decode_exact, b64_encode, validate_kdf_params, SpaceResp,
+};
+use crate::routes::spaces::load_spaces;
 use crate::state::AppState;
 
 // ---------------------------------------------------------------------------
@@ -42,24 +45,6 @@ const LOCK_MINUTES: i64 = 15;
 // 编解码与哈希辅助
 // ---------------------------------------------------------------------------
 
-fn b64_encode(bytes: &[u8]) -> String {
-    URL_SAFE_NO_PAD.encode(bytes)
-}
-
-fn b64_decode(s: &str) -> AppResult<Vec<u8>> {
-    URL_SAFE_NO_PAD
-        .decode(s)
-        .map_err(|_| AppError::BadRequest("字段不是合法的 base64url".into()))
-}
-
-fn b64_decode_exact(s: &str, len: usize, name: &str) -> AppResult<Vec<u8>> {
-    let v = b64_decode(s)?;
-    if v.len() != len {
-        return Err(AppError::BadRequest(format!("{name} 长度应为 {len} 字节")));
-    }
-    Ok(v)
-}
-
 /// 生成会话 token 明文（只回给客户端一次，服务端只存哈希）。
 fn new_token() -> String {
     let mut buf = [0u8; TOKEN_BYTES];
@@ -74,7 +59,7 @@ fn hash_token(token: &str) -> Vec<u8> {
 /// 对 auth_key / recovery_proof 做服务端二次哈希。
 ///
 /// 参数必须与 `docs/03` §3 一致：Argon2id, m=65536, t=3, p=1。
-fn hash_secret(secret: &str) -> AppResult<String> {
+pub fn hash_secret(secret: &str) -> AppResult<String> {
     use argon2::{
         password_hash::{PasswordHasher, SaltString},
         Algorithm, Argon2, Params, Version,
@@ -178,16 +163,6 @@ pub struct UserResp {
 }
 
 #[derive(Debug, Serialize)]
-pub struct SpaceResp {
-    pub id: String,
-    pub name_enc: String,
-    pub role: String,
-    pub key_version: i64,
-    pub enc_space_key: String,
-    pub locked: bool,
-}
-
-#[derive(Debug, Serialize)]
 pub struct LoginResp {
     pub token: String,
     pub expires_at: String,
@@ -275,44 +250,6 @@ fn find_user_by_id(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Op
         Some(r) => Ok(Some(map_user_row(r)?)),
         None => Ok(None),
     }
-}
-
-/// 校验客户端上报的 KDF 参数是否达到安全下限。
-///
-/// **这一条必须做**：`kdf_params` 是客户端自己上报的，服务端会原样存下并在
-/// `prelogin` 时回给客户端。如果不校验，注册时传 `m=8` 就能让 Argon2id
-/// 退化成几乎零成本，弱主密码立刻可爆破——而这条路径看起来完全正常。
-fn validate_kdf_params(v: &serde_json::Value) -> AppResult<()> {
-    let m = v
-        .get("m")
-        .and_then(|x| x.as_u64())
-        .ok_or_else(|| AppError::BadRequest("kdf_params.m 缺失或非整数".into()))?;
-    let t = v
-        .get("t")
-        .and_then(|x| x.as_u64())
-        .ok_or_else(|| AppError::BadRequest("kdf_params.t 缺失或非整数".into()))?;
-    let pv = v
-        .get("p")
-        .and_then(|x| x.as_u64())
-        .ok_or_else(|| AppError::BadRequest("kdf_params.p 缺失或非整数".into()))?;
-
-    let min = pm_crypto::KdfParams::DEFAULT;
-    if m < min.m_cost as u64 {
-        return Err(AppError::BadRequest(format!(
-            "KDF 内存开销不得低于 {} KiB",
-            min.m_cost
-        )));
-    }
-    if t < min.t_cost as u64 {
-        return Err(AppError::BadRequest(format!(
-            "KDF 迭代次数不得低于 {}",
-            min.t_cost
-        )));
-    }
-    if pv < min.p_cost as u64 || pv > 16 {
-        return Err(AppError::BadRequest("KDF 并行度超出合理范围".into()));
-    }
-    Ok(())
 }
 
 fn count_users(conn: &rusqlite::Connection) -> rusqlite::Result<i64> {
@@ -821,7 +758,7 @@ pub async fn login(
         })
         .await?;
 
-    let spaces = load_spaces(&st, &user.id).await?;
+    let spaces = load_spaces(&st.db, &user.id).await?;
 
     tracing::info!(user_id = %user.id, "登录成功");
 
@@ -839,7 +776,7 @@ pub async fn me(State(st): State<AppState>, auth: AuthUser) -> AppResult<Json<Me
     let user = st.db.call(move |c| Ok(find_user_by_id(c, &uid)?)).await?;
 
     let user = user.ok_or(AppError::Unauthorized)?;
-    let spaces = load_spaces(&st, &auth.id).await?;
+    let spaces = load_spaces(&st.db, &auth.id).await?;
 
     Ok(Json(MeResp {
         user: user.to_resp(),
@@ -857,37 +794,6 @@ pub async fn logout(State(st): State<AppState>, auth: AuthUser) -> AppResult<Sta
         })
         .await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-/// 读取当前用户可访问的空间（含自己被撤销的记录，客户端据此清理本地数据）。
-async fn load_spaces(st: &AppState, user_id: &str) -> AppResult<Vec<SpaceResp>> {
-    let uid = user_id.to_string();
-    st.db
-        .call(move |c| {
-            let mut stmt = c.prepare(
-                "SELECT s.id, s.name_enc, m.role, m.key_version, m.enc_space_key, s.locked
-                 FROM space s
-                 JOIN space_member m ON m.space_id = s.id
-                 WHERE m.user_id = ?1 AND m.revoked_at IS NULL AND s.deleted_seq IS NULL",
-            )?;
-            let rows = stmt.query_map([uid], |r| {
-                Ok(SpaceResp {
-                    id: r.get(0)?,
-                    name_enc: b64_encode(&r.get::<_, Vec<u8>>(1)?),
-                    role: r.get(2)?,
-                    key_version: r.get(3)?,
-                    enc_space_key: b64_encode(&r.get::<_, Vec<u8>>(4)?),
-                    locked: r.get::<_, i64>(5)? != 0,
-                })
-            })?;
-
-            let mut out = Vec::new();
-            for r in rows {
-                out.push(r?);
-            }
-            Ok(out)
-        })
-        .await
 }
 
 #[cfg(test)]

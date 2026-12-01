@@ -21,7 +21,7 @@ use axum::{
     http::header,
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, patch, post, put},
     Router,
 };
 use tower_http::services::{ServeDir, ServeFile};
@@ -31,11 +31,70 @@ use crate::error::AppError;
 /// 构建完整的路由。
 pub fn build_router(state: AppState) -> Router {
     let api = Router::new()
+        // 认证
         .route("/auth/prelogin", post(routes::auth::prelogin))
         .route("/auth/register", post(routes::auth::register))
         .route("/auth/login", post(routes::auth::login))
         .route("/auth/logout", post(routes::auth::logout))
-        .route("/auth/me", get(routes::auth::me));
+        .route("/auth/me", get(routes::auth::me))
+        // 空间
+        .route(
+            "/spaces",
+            get(routes::spaces::list_spaces).post(routes::spaces::create_space),
+        )
+        .route(
+            "/spaces/{id}",
+            patch(routes::spaces::update_space).delete(routes::spaces::delete_space),
+        )
+        .route(
+            "/spaces/{id}/members",
+            get(routes::spaces::list_members).post(routes::spaces::add_member),
+        )
+        .route(
+            "/spaces/{id}/members/{uid}",
+            patch(routes::spaces::update_member).delete(routes::spaces::remove_member),
+        )
+        // 密钥轮换
+        .route(
+            "/spaces/{id}/rotate/begin",
+            post(routes::spaces::rotate_begin),
+        )
+        .route(
+            "/spaces/{id}/rotate/{rid}/items",
+            post(routes::spaces::rotate_items),
+        )
+        .route(
+            "/spaces/{id}/rotate/{rid}/members",
+            post(routes::spaces::rotate_members),
+        )
+        .route(
+            "/spaces/{id}/rotate/{rid}/commit",
+            post(routes::spaces::rotate_commit),
+        )
+        .route(
+            "/spaces/{id}/rotate/{rid}/abort",
+            post(routes::spaces::rotate_abort),
+        )
+        // 卡片
+        .route("/items", post(routes::items::create_item))
+        .route(
+            "/items/{id}",
+            put(routes::items::update_item).delete(routes::items::delete_item),
+        )
+        .route("/items/{id}/history", get(routes::items::item_history))
+        // 同步
+        .route("/sync/changes", get(routes::sync::sync_changes))
+        .route("/sync/state", get(routes::sync::sync_state))
+        .route("/sync/stream", get(routes::sync::sync_stream))
+        // 审计
+        .route("/audit", get(routes::audit::list_audit))
+        .route("/audit/report", post(routes::audit::report))
+        // 用户管理（管理员）
+        .route(
+            "/users",
+            get(routes::users::list_users).post(routes::users::create_user),
+        )
+        .route("/users/{id}", patch(routes::users::update_user));
 
     let mut app = Router::new()
         .route("/healthz", get(routes::health::healthz))

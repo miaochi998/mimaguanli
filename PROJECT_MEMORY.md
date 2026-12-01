@@ -96,6 +96,23 @@
 2. AAD 前缀与 HKDF info 原先共用字符串（pm/spacekey/v1 同时作派生标签和认证前缀）。这种混用不会报错，只会悄悄削弱认证。已拆为 pm/spacekey-aad/v1 与 pm/recovery-blob/v1，并同步修正 docs/03 §3.2。
 
 环境事实补充：DockerHub token secret 已由用户配置成功；用户已在 macOS 上开启允许任何来源并执行 sudo spctl --master-disable；Web 端确定使用独立域名 mima.bonnei.com。
+- [2026-11-30 20:25] [工作记录] M2 完成：服务端骨架 11 张表 + 认证链路，21 测试全绿 — 回合 12 完成 M2 服务端骨架，commit 97b791b 已推送，CI 通过。
+
+交付：crates/pm-server
+- config：环境变量（PM_DATA_DIR / PM_LISTEN_ADDR / PM_LOG_LEVEL / PM_LOG_FORMAT / PM_WEB_DIR / PM_SESSION_TTL_HOURS / PM_ALLOWED_HOSTS）
+- db：SQLite WAL + 11 张表完整 schema + PRAGMA user_version 迁移 + next_seq/current_seq 全局序号
+- error：与 docs/04 §0.3 一致的错误契约（code/message/retry_after）
+- routes/auth：prelogin / register / login / logout / me
+- 安全实现：auth_key 与 recovery_proof 服务端 Argon2id 二次哈希；token 32B 仅存 SHA-256；会话固定 12 小时不滑动；账号与 IP 各「连续 5 次失败锁 15 分钟」；prelogin 对未注册邮箱返回假盐防枚举；登录成功与失败均写审计（含 UA）
+- lib + bin 拆分，集成测试可复用 build_router
+- Web 静态文件同源托管（tower-http ServeDir，M6 启用）
+- Host 头白名单中间件
+
+测试：7 单元 + 14 集成 = 21 项全绿。集成测试用 tower oneshot 打真实 HTTP 路由（注入 ConnectInfo 以满足 login 的 IP 限速需求）。真实进程亦用 curl 端到端验证通过。
+
+双重审查修复三处实质问题：kdf_params 未校验强度（见 lessons）、enc_master_for_recovery 未查长度、登录失败未写审计。可优化项：me 重复用户查询字段映射，抽出 USER_COLUMNS + map_user_row。
+
+文档同步（先改文档后改代码，遵守规则 1）：docs/03 §5 会话「滑动续期」改为「固定 12 小时」；§11 登录限速描述改为失败计数锁定。
 
 ## 经验教训 Lessons Learned
 
@@ -153,24 +170,40 @@
 另：测试向量的生成器要放在 examples/ 而不是 tests/，用 `cargo run --example gen_vectors > tests/vectors.json` 生成，向量文件必须入库（它是三端契约）。
 
 适用范围：任何需要多端（原生/WASM/移动端）共用加密实现的项目。
+- [2026-11-30 20:25] [经验教训] 服务端四条经验：客户端上报的安全参数必须服务端校验、会话别滑动续期、axum集成测试手法、防枚举 — 服务端实现阶段的四条经验（已验证）：
+
+1. 客户端上报的安全参数，服务端必须校验下限。kdf_params（Argon2id 的 m/t/p）由客户端上报、服务端只存不验时，注册传 m=8 就能让 Argon2id 退化为近零成本——弱主密码瞬间可爆破，而所有测试通过、界面正常、日志无异常。这类漏洞的可怕之处是「表面完全正常」。必须服务端硬校验 m>=65536、t>=3、p 范围。适用范围：任何由客户端决定安全参数的协议（KDF 参数、迭代次数、加密套件选择等）。
+
+2. 密码类应用的会话应固定过期，不要滑动续期。「只要在用就永不过期」意味着一个被遗忘的浏览器标签页可以长期保持登录，而用户完全无感。固定 12 小时 + 重新解锁，代价小得多。
+
+3. Rust 集成测试复用 axum 路由的做法：把路由构建放进 lib.rs（pub fn build_router），bin 只做入口。测试用 tower 的 ServiceExt::oneshot 直接打路由，不监听端口。带 ConnectInfo 参数的 handler 需要在测试里手动 `req.extensions_mut().insert(ConnectInfo(addr))`，否则提取失败返回 500。
+
+4. 防御性细节：prelogin 这类「按邮箱查」的接口必须对未注册邮箱返回假数据而非 404，否则可用于枚举公司内谁注册了账号。登录时对不存在的用户也要跑一次等耗时的假验证，避免响应时间泄露账号是否存在。
+
+附带：clippy 的 let_unit_value 会拦住 `let x = ...` 后接 `let _ = x;` 的写法，直接去掉绑定即可。
 
 ## 行动指南 Action Guide
 
-- [2026-11-30 16:22] [行动指南] 下一步：M2 服务端骨架（M1 已完成，CI 全绿） — M1 已完成（回合 10，commit fe942c6），CI 全绿。原「等 4 项外部确认」已解除（确认后已直接开工）。
+- [2026-11-30 16:22] [行动指南] 下一步：M3 服务端业务（M2 已完成，21 测试全绿） — M2 已完成（回合 12，commit 97b791b），21 项测试全绿，CI 通过。原 M2 计划已全部落地。
 
-当前进度：M1 ✅ → 下一步 M2 服务端骨架。
+当前进度：M1 ✅ M2 ✅ → 下一步 M3 服务端业务。
 
-M2 目标（验收标准）：建库/迁移 + `/healthz` + 注册 + 登录 + 会话，能用 curl 走完「注册 → 登录 → 拿到空间列表」。
-M2 起必须遵守的已定约束：
-- 增量同步游标用全局单调递增 seq（见 docs/02 §1.2），不用时间戳
-- 服务端只存密文，且代码里不得引用任何解密接口（docs/06 §2 分层规则）
-- 请求体上限 10 MiB、单请求 60s，分页每页 200 条
-- 日志 stdout JSON，绝不打印 body/token/auth_key/密文（docs/03 §11）
+M3 范围（最大里程碑）：
+- 空间 CRUD（POST/GET/PATCH/DELETE /spaces）
+- 成员授权/撤权/改角色（space_member，含自己被撤销的记录要返回）
+- 卡片 CRUD + 乐观锁 base_seq → 409
+- 增量同步 GET /sync/changes?since=&limit=（四类实体：items/tombstones/spaces/members + next_seq + has_more）
+- SSE /sync/stream（30s 心跳）
+- 空间密钥轮换四步事务（begin/items/chunks/members/commit/abort），期间 space.locked=1，commit 时清除 item_history
+- 审计查询 GET /audit
 
-仍待运维处理（非阻塞，但发版前必须完成）：
-1. 证书重新签发，加入 mima.bonnei.com（现有仅 app.bonnei.com 单域名）
-2. Caddy 加 site block，反代到同一个 pm-app:8080
-3. Q1/Q4：源码如何送达 .10、.10 构建时能否访问 crates.io
-4. Q5：Caddy 是否已配 reverse_proxy pm-app:8080
+M3 必须遵守的已定约束：
+- 同步游标用全局 seq（db::next_seq / current_seq 已实现）
+- 每页 200 条，单卡密文上限 64 KiB（10 MiB 请求体限制下）
+- Web 端（device_type=web）的高危操作由**服务端**返回 403，不靠前端藏按钮
+- 撤销成员不删行，只写 revoked_at + 新 seq
 
-CI 已知小瑕疵：actions/checkout@v4 在 runner 上触发 Node.js 20 弃用警告，不影响通过，可择机升到 v5。
+仍待运维（非阻塞，发版前必须完成）：
+1. 证书重新签发加入 mima.bonnei.com（现有仅 app.bonnei.com）
+2. Caddy 加 site block 指向同一个 pm-app:8080
+3. Q1/Q4/Q5：源码送达方式、.10 能否访 crates.io、Caddy 是否已配 reverse_proxy
