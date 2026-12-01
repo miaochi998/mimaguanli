@@ -127,6 +127,24 @@
 双重审查修复（严重）：轮换 commit 只校验卡片 key_version，未校验成员 key_version。若先 commit 而成员仍持旧封装，他解不开任何新数据，而服务端数据完整、状态正常、无错误日志——属静默损坏。已补「仍有成员 key_version < new_key_version 则 409」校验。
 
 服务端完成度：33/40 端点。未做（均 P1）recover、change-password、TOTP 三接口、users reset。
+- [2026-12-01 10:47] [工作记录] M4 完成：pm-core + pm-client-core，114 测试全绿 — 回合 16 完成 M4 客户端核心，commit 59148a6 已推送，CI 通过。
+
+新增 crates/pm-core（纯逻辑、无 IO，可被桌面/WASM/安卓复用）：
+- model.rs：Space / Item / Field / Role；Field 带 section: Option<String> 以容纳「一张卡挂多个子项」（同名「登录密码」分属不同分组）
+- parse.rs：粘贴解析状态机。半角+全角冒号；首个非空无冒号行=标题；前有空行的短行=分组；`标签:值`=字段；裸邮箱/手机/长数字=匿名字段；其余保留在 leftover。类型推断顺序：标签明说密码 → 值像手机/邮箱（值优先于标签）→ 标签关键词 → 值像账号。
+- mask.rs：密码固定 8 星不泄露长度；手机/账号前3后2（字符数 < 6 全遮）；邮箱保留首字母+域名；敏感前1后1；全部按 chars() 计而非字节
+- search.rs：normalize（小写+全角转半角+压缩空白）、initials（pinyin crate 首字母）、多词 AND、标题命中 100 分 / 正文 10 分
+
+新增 crates/pm-client-core：
+- vault.rs：Session::unlock（主密码→Argon2id→MK→HKDF→enc_key→解私钥→逐个解空间密钥）、encrypt_item/decrypt_item（AAD 绑定 space_id+item_id+key_version）、apply_sync（严格顺序：成员→空间→卡片→墓碑）、被撤权立即清空该空间全部明文与密钥；所有密钥包在 Zeroizing 中
+- cache.rs：加密缓存，原子写（写 .tmp 再 rename），缓存不含任何空间密钥
+- wire.rs：ItemPlain 带版本号，raw 逐字保存
+
+测试：pm-core 34 + pm-client-core 18；全 workspace 累计 114 项。
+
+新增 examples/demo.rs：真实样本演示解析→打码→加密→搜索→缓存，已实际运行验证输出正确（密文不含明文、两个登录密码正确分组、拼音首字母可搜）。
+
+双重审查修复：infer_kind 里「法定代表人」不含「法人」子串导致法人字段不打码（见 lessons）。
 
 ## 经验教训 Lessons Learned
 
@@ -208,25 +226,38 @@
 5. Rust 字节字符串字面量 b"..." 只接受 ASCII，中文必须写成 "中文".as_bytes()，否则编译报 non-ASCII character in byte string literal。
 
 另：集成测试超过两个文件时，立即把辅助抽到 tests/common/mod.rs（配 `mod common;` 与 `#![allow(dead_code)]`），否则复制粘贴会让测试本身成为负债。
+- [2026-12-01 10:47] [经验教训] 中文关键词陷阱：「法定代表人」不含「法人」；打码按字符数；宁可少识别不能认错 — 中文文本处理与打码的四条经验：
+
+1. 中文关键词不能想当然地嵌套。实测踩坑：「法定代表人」这五个字是「法·定·代·表·人」，「法」与「人」并不相邻，**它不包含「法人」这个子串**。据此写的 `label.contains("法人")` 对「法定代表人」永远返回 false，结果是法人姓名被当普通文本、完全不打码——不报错、不崩溃，只是静默地少遮了一处。正确写法是同时匹配「法定代表」与「法人」。同类陷阱：「手机号」不含「号码」，「银行账户」不含「账号」。写中文关键词匹配前，先把词拆成单字确认子串关系。
+
+2. 打码必须按字符数（chars().count()）而不是字节数。中文一个字 3 字节，按字节算会得出错误的星号数量与错误的首尾截取位置。
+
+3. 解析器原则：宁可少识别，不能认错。认错字段（把公司名当账号打码、把备注当密码遮掉）会让用户看到莫名其妙的星号并失去信任；不识别只是少了个功能。所有判定都要偏保守。
+
+4. 打码是渲染层行为，绝不写回存储。一旦把打码后的字符串存进库，数据就真丢了。
+
+另（Rust 重复踩点）：中文测试函数名不能含空格；clippy 的 non-snake-case 会拦截含大写缩写的中文标识符（如 `多词_AND_关系` 需改为 `多词_and_关系`）。
 
 ## 行动指南 Action Guide
 
-- [2026-11-30 16:22] [行动指南] 下一步：M4 客户端核心（M3 已完成，32 测试全绿） — M3 已完成（回合 14，commit 9971de3），32 项测试全绿，CI 通过。
+- [2026-11-30 16:22] [行动指南] 下一步：M5 桌面 UI（M4 已完成，114 测试全绿） — M4 已完成（回合 16，commit 59148a6），全 workspace 114 项测试全绿，CI 通过。
 
-当前进度：M1 ✅ M2 ✅ M3 ✅ → 下一步 M4 客户端核心。
+当前进度：M1 ✅ M2 ✅ M3 ✅ M4 ✅ → 下一步 M5 桌面 UI。
 
-服务端已实现 33/40 个端点（见 docs/04）。尚缺且属 P1：POST /auth/recover、POST /auth/change-password、TOTP 三接口、POST /users/{id}/reset。这些不阻塞客户端开发。
+M5 范围（第一个「能试用」的节点）：
+1. Tauri 2 工程骨架（apps/desktop，Rust 后端 + React 18 + TS + Vite + Tailwind）
+2. 前端页面（对应 docs/05）：解锁页、主界面（搜索框自动聚焦 + 空间侧栏 + 结果列表）、
+   粘贴建卡（实时预览解析结果）、卡片详情（分组展示 + 打码 + 单字段复制）、
+   空间管理、成员管理、设置
+3. Tauri commands 桥接 pm-client-core（解锁/加锁/搜索/建卡/同步）
+4. HTTP 客户端（reqwest）对接 pm-server 的 /api/v1
+5. 全局快捷键（⌘⇧Space）、一键遮蔽（⌘⇧H）、剪贴板 30 秒自动清除
+6. 打包 .dmg（ad-hoc 签名 codesign -s -）/ .msi
 
-M4 范围：
-1. `pm-core`（纯逻辑、无 IO）：粘贴解析状态机（标题/分组/字段/类型推断）、打码规则、搜索（归一化 + 拼音首字母 + 多词 AND）、容量估算
-2. `pm-client-core`：Vault 状态机、增量同步（拉取/合并/冲突）、加密本地缓存（cache.pmenc，原子写）、空间密钥解封装
-3. 验收：终端里跑通「粘贴一张卡 → 加密上传 → 重新拉下来 → 搜索命中」
+M5 必须遵守：
+- 卡片内容一律 textContent 渲染，禁止 innerHTML（CI 已有门禁）
+- 密钥只在 Tauri Rust 侧，前端拿不到任何密钥
+- UI 不得自己实现加密/解析，一律调用 pm-client-core 与 pm-core
+- 离线只读：断网时输入框禁用并提示
 
-M4 必须遵守：
-- 离线只读、不做离线编辑（冲突代价过高，docs/03 §9.4）
-- fields 不落盘，只存 raw_text，启动时重新解析
-- space_key 绝不写入缓存文件
-- 缓存写入用临时文件 + rename 原子替换
-- 搜索在内存做，不上 FTS5；千级数据 < 10ms
-
-之后：M5 桌面 UI → M6 Web → M7 安卓 → M8 CI/CD → M9 联调打包 → M10 安全收尾。
+之后：M6 Web（WASM）→ M7 安卓 → M8 CI/CD → M9 联调打包 → M10 安全收尾。

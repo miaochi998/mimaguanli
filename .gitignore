@@ -58,3 +58,7 @@ backup/
 # ---- 本地日志 ----
 *.log
 logs/
+
+# ---- Tauri ----
+apps/desktop/src-tauri/gen/schemas/
+apps/desktop/dist/

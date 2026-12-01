@@ -1,0 +1,28 @@
+[package]
+name = "pm-desktop"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "账号记事本桌面端"
+default-run = "pm-desktop"
+
+[lib]
+name = "pm_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+
+pm-core = { path = "../../../crates/pm-core" }
+pm-crypto = { path = "../../../crates/pm-crypto" }
+pm-client-core = { path = "../../../crates/pm-client-core" }
+
+# 直连服务端（WireGuard 内网 + LE 真证书，不做 pinning）
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["full"] }

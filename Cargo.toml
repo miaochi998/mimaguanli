@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "apps/desktop/src-tauri",
     "crates/pm-core",
     "crates/pm-crypto",
     "crates/pm-client-core",
