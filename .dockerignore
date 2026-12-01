@@ -1,0 +1,32 @@
+# 构建上下文裁剪：只把需要的东西送进 Docker
+.git
+.github
+docs
+target
+**/target
+**/node_modules
+**/dist
+**/build
+**/.gradle
+
+# 安卓端不参与服务端镜像
+apps/android
+
+# 桌面端只需要 Cargo.toml（workspace 解析用），不需要图标与前端
+apps/desktop/src-tauri/icons
+apps/desktop/src-tauri/gen
+apps/desktop/node_modules
+apps/desktop/src
+apps/desktop/index.html
+apps/desktop/vite.config.ts
+apps/desktop/tsconfig.json
+
+# Web 端的 wasm 产物由镜像内构建生成
+apps/web/src/wasm
+apps/web/dist
+
+# 本地产物与临时文件
+*.log
+.DS_Store
+/tmp
+**/.DS_Store

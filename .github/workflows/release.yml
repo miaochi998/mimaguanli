@@ -1,0 +1,223 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 服务端镜像（内含 Web 静态文件，同源托管）
+  # ---------------------------------------------------------------------------
+  docker:
+    name: 服务端镜像 → DockerHub
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 注入版本号
+        run: ./scripts/set-version.sh "${GITHUB_REF_NAME#v}"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/mimaguanli:${{ github.ref_name }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/mimaguanli:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ---------------------------------------------------------------------------
+  # 桌面端 macOS（universal）
+  # ---------------------------------------------------------------------------
+  desktop-macos:
+    name: 桌面端 → macOS dmg
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.0"
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+
+      - name: 注入版本号
+        run: ./scripts/set-version.sh "${GITHUB_REF_NAME#v}"
+
+      - name: 安装前端依赖
+        run: pnpm install --frozen-lockfile
+        working-directory: apps/desktop
+
+      - name: 构建 dmg
+        run: pnpm tauri build --target universal-apple-darwin
+        working-directory: apps/desktop
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: |
+            target/**/release/bundle/dmg/*.dmg
+            apps/desktop/src-tauri/target/**/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # 桌面端 Windows
+  # ---------------------------------------------------------------------------
+  desktop-windows:
+    name: 桌面端 → Windows msi
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.0"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+
+      - name: 注入版本号
+        run: ./scripts/set-version.sh "$($env:GITHUB_REF_NAME -replace '^v','')"
+
+      - name: 安装前端依赖
+        run: pnpm install --frozen-lockfile
+        working-directory: apps/desktop
+
+      - name: 构建 msi
+        run: pnpm tauri build
+        working-directory: apps/desktop
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-msi
+          path: |
+            target/**/release/bundle/msi/*.msi
+            apps/desktop/src-tauri/target/**/release/bundle/msi/*.msi
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # 安卓
+  # ---------------------------------------------------------------------------
+  android:
+    name: 安卓 → APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.0"
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: 安装 NDK
+        run: sdkmanager "ndk;28.2.13676358"
+
+      - name: 安装 cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: 注入版本号
+        run: ./scripts/set-version.sh "${GITHUB_REF_NAME#v}"
+
+      - name: 生成 Kotlin 绑定
+        run: |
+          cargo build -p pm-mobile
+          cargo run -p pm-mobile --bin uniffi-bindgen -- generate \
+            --library target/debug/libpm_mobile.so \
+            --language kotlin --out-dir apps/android/app/src/main/java
+
+      - name: 交叉编译原生库
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 \
+            -o apps/android/app/src/main/jniLibs build --release -p pm-mobile
+
+      - name: 打包 APK
+        run: ./gradlew assembleDebug --no-daemon
+        working-directory: apps/android
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: apps/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # 汇总发布
+  # ---------------------------------------------------------------------------
+  release:
+    name: 创建 GitHub Release
+    needs: [desktop-macos, desktop-windows, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: 生成 CHANGELOG 片段
+        run: |
+          echo "## 本次发布 ${GITHUB_REF_NAME}" > notes.md
+          echo "" >> notes.md
+          if [ -f CHANGELOG.md ]; then
+            awk '/^## /{n++} n==1' CHANGELOG.md >> notes.md || true
+          fi
+          echo "" >> notes.md
+          echo "### 产物说明" >> notes.md
+          echo "- macOS：\`.dmg\`，使用 ad-hoc 签名。首次打开如提示「已损坏」，执行 \`xattr -dr com.apple.quarantine /Applications/mimaguanli.app\`" >> notes.md
+          echo "- Windows：\`.msi\`，未签名，SmartScreen 可能提示" >> notes.md
+          echo "- 安卓：\`.apk\`，debug 签名，可直接安装（正式签名待定）" >> notes.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          body_path: notes.md
+          files: |
+            artifacts/macos-dmg/**/*.dmg
+            artifacts/windows-msi/**/*.msi
+            artifacts/android-apk/**/*.apk
+          fail_on_unmatched_files: false

@@ -1,0 +1,40 @@
+# Portainer 堆栈文件。
+#
+# 用「独立堆栈 + 外部网络」的方式接入现有的 pm 栈：
+# 更新本应用时不会重启 Caddy / ACME / CoreDNS，减少无关中断。
+#
+# 部署步骤：
+#   1. Portainer → Stacks → Add stack
+#   2. 粘贴本文件内容
+#   3. 把 PM_TAG 改成本次发布的版本号（如 v0.1.0），不要用 latest
+#   4. Deploy → 检查 pm-app 健康状态
+
+services:
+  pm-app:
+    image: miaochi/mimaguanli:${PM_TAG:-v0.1.0}
+    container_name: pm-app
+    restart: unless-stopped
+    networks:
+      - pm-net
+    volumes:
+      - /srv/pm/data:/data
+    environment:
+      PM_DATA_DIR: /data
+      PM_LISTEN_ADDR: 0.0.0.0:8080
+      PM_LOG_FORMAT: json
+      PM_LOG_LEVEL: info
+      PM_SESSION_TTL_HOURS: "12"
+      PM_ALLOWED_HOSTS: app.bonnei.com,mima.bonnei.com
+      TZ: Asia/Shanghai
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/pm-server", "healthcheck"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+networks:
+  pm-net:
+    external: true
+    name: pm_pm-net

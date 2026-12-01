@@ -200,6 +200,27 @@ Playwright 真实浏览器 E2E（vite 5173 + 本地 pm-server 18080 + 真实 WAS
 双重审查修复（安全）：详情页「原始文本」区直接渲染 raw_text，两个登录密码明文可见，
 所有字段级打码失效。已改为默认折叠 + 显式「显示原文」，两端同步。
 另修复阻断性缺口：无空间时无法建卡，补 POST /spaces 与两端「新建空间」入口。
+- [2026-12-01 15:20] [工作记录] M7 完成：安卓端 uniffi + Compose，模拟器实机验证通过 — 回合 22 完成 M7 安卓端，commit 0d84f62 + 工具链固定已推送，CI 绿。已在 Android 16 模拟器（Medium_Phone_API_36.1，arm64-v8a）实机验证。
+
+交付 crates/pm-mobile（uniffi 0.28 绑定）：
+- MobileVault：unlock（构造函数）/ applySync / search / detail / reveal / encryptItem /
+  spaceKeyVersion / sessionInfo / setIdentity / lastSeq / itemCount
+- 顶层函数：deriveAuthKey、parsePreview、prepareSpace
+- MobileError 用 uniffi::Error + thiserror，Kotlin 侧拿到结构化异常
+- 密钥全在 Rust 侧，Kotlin 只拿已打码的展示模型
+
+交付 apps/android（Kotlin + Jetpack Compose，minSdk 26 / compileSdk 34）：
+- 解锁页（邮箱/主密码/服务器可改，Argon2id 在 Dispatchers.IO）
+- 主列表（搜索框、空间 FilterChip、卡片列表显示打码预览、FAB 新建）
+- 详情 AlertDialog（分组、点「看」显明文并上报审计、复制、原文默认折叠）
+- 粘贴新建（本地实时解析预览）、新建空间
+- network_security_config 仅为 10.0.2.2/localhost 放行明文，生产域名仍强制 HTTPS
+
+实机验证结果：APK 13MB 安装成功、启动无崩溃、用本地服务端登录成功、
+同步拉到卡片、解密出空间名「财务」与标题、打码正确（999****************99、法定代表人 **）。
+
+构建产物不入库：jniLibs/、uniffi 生成的 Kotlin、build/、local.properties 均已在 .gitignore。
+构建流程记录在 docs/10-安卓端.md。
 
 ## 经验教训 Lessons Learned
 
@@ -312,26 +333,46 @@ Playwright 真实浏览器 E2E（vite 5173 + 本地 pm-server 18080 + 真实 WAS
 4. 功能完整性要在实现后走一遍「全新用户从零开始」的完整路径。M6 做完时 Web 端能登录、能搜索，但登录后是空界面——没有空间就无法建卡，两端都没有创建入口。这类阻断性缺口单看模块测试发现不了，只有真的扮演一个新用户点一遍才会暴露。
 
 5. WASM 工具链的稳定配方（已验证）：`rustup target add wasm32-unknown-unknown` + 官方脚本装 wasm-pack；`uuid` 与 `getrandom` 都要开 `js` feature；新版 Rust 产物需在 Cargo.toml 的 `[package.metadata.wasm-pack.profile.release]` 里显式给 wasm-opt 加 `--enable-bulk-memory --enable-nontrapping-float-to-int`；wasm-bindgen 不支持无 `self` 的关联函数（静态方法要放顶层）；workspace 的 `strip = true` 会导致 target_features 段缺失的警告（不影响构建）。
+- [2026-12-01 15:20] [经验教训] 安卓五条经验：compileSdk平台/Gradle版本/NDK 三铁律、uniffi 用 host 库生成绑定、adb 坐标要用 uiautomator dump — 安卓端与跨平台构建的五条经验：
+
+1. Android 构建有三个「看起来无关、实际卡死」的硬约束：
+   (a) compileSdk 对应的 platform 必须已安装 —— 本机只有 android-31/33/34/36/37，没有 35，写 35 会直接失败；
+   (b) 系统 Gradle 版本可能高于 AGP 支持范围 —— 本机 Gradle 9.2.1，AGP 8.7.3 不支持，必须用 wrapper 固定 8.11.1；
+   (c) NDK 路径要么设 ANDROID_NDK_HOME，要么让 cargo-ndk 从 $ANDROID_HOME/ndk 自动找。
+
+2. uniffi 生成 Kotlin 绑定可以从 **host 平台的库**生成（不需要 android 库）：uniffi 只从二进制读元数据。顺序是 cargo build -p pm-mobile（host）→ uniffi-bindgen generate --library target/debug/libpm_mobile.dylib → cargo ndk 交叉编译。这样省一次交叉编译。
+
+3. 「本地 cargo fmt --check 通过、CI 报格式差异」几乎一定是 rustfmt 版本不同。解法：仓库根加 rust-toolchain.toml 固定 channel 与 components，CI 从该版本装工具链。不固定的话每次依赖更新都可能引入无意义的红。
+
+4. 用 adb 自动化测 Android UI 时，**不要靠截图估算坐标**——截图是缩放预览，估出来会偏几百像素，点击落到错误的输入框。正确做法：`adb shell uiautomator dump` 导出 XML，解析 node 的 bounds 得到精确中心点，再 input tap。同理 `input text` 里空格要写 %s。
+
+5. Android 默认禁止明文 HTTP。测试连本地服务端需要 network_security_config.xml，并把 domain 限定在 10.0.2.2 / localhost，生产域名仍然强制 HTTPS——不要把 usesCleartextTraffic 全局打开。
 
 ## 行动指南 Action Guide
 
-- [2026-11-30 16:22] [行动指南] 下一步：M7 安卓端（M6 已完成，Web 全流程跑通） — M6 已完成（回合 20，commit 9f61459），CI 三 job 全绿，115 项测试通过。三端架构中桌面与 Web 已跑通。
+- [2026-11-30 16:22] [行动指南] 下一步：M8 CI/CD 发布（M7 已完成，三端闭环） — M7 已完成（回合 22，commit 0d84f62），已在 Android 16 模拟器（arm64-v8a）实机验证，CI 绿。
 
-当前进度：M1~M6 ✅ → 下一步 M7 安卓端。
+当前进度：M1~M7 ✅ → 下一步 M8 CI/CD 发布。三端架构闭环：桌面（Tauri 原生）/ Web（WASM）/ 安卓（uniffi）共用同一份 pm-crypto 与 pm-client-core::view。
 
-M7 范围：
-1. Kotlin + Jetpack Compose 工程（apps/android）
-2. uniffi 绑定 pm-crypto / pm-core / pm-client-core（复用同一份加密实现，不重写）
-   - 已确认本机已有 aarch64-linux-android / armv7-linux-androideabi / i686-linux-android / x86_64-linux-android 四个 target
-   - 需要 Android SDK + NDK；cargo-ndk 用于交叉编译
-3. 能力范围：登录、搜索、看卡片、复制密码、粘贴建卡（不做编辑/删除/成员管理/轮换）
-4. Android Keystore 保存设备解锁密钥（不存主密码明文）
-5. 自签名 APK，keystore 必须固定并离线保存两份（换 keystore 会导致无法覆盖升级）
+M7 已验证的关键事实：
+- APK 13MB（含 arm64-v8a / armeabi-v7a / x86_64 三份 libpm_mobile.so）
+- 模拟器上登录成功，Argon2id 在 arm64 正常，同步/解密/打码/分组解析全部正确
+- 构建三步（docs/10）：cargo build -p pm-mobile → uniffi-bindgen 生成 Kotlin →
+  cargo ndk 交叉编译 → ./gradlew assembleDebug
+- 环境：SDK 无 android-35（用 34）、NDK 28.2.13676358、JDK 21、
+  Gradle wrapper 固定 8.11.1（系统 9.2.1 与 AGP 8.7 不兼容）、AGP 8.7.3、Kotlin 2.0.21
+- rust-toolchain.toml 已固定 1.99.0，CI 也用它
 
-M7 必须遵守：
-- 密钥不出 Rust core，Kotlin 侧只拿打码后的展示模型（与桌面/Web 一致，复用 pm-client-core::view）
-- 卡片内容纯文本渲染，不做 HTML
-- 「原始文本」一律默认折叠（M6 学到的教训）
-- 三端共用 vectors.json，安卓侧跑通同一份加密向量后再写 UI
+M8 范围（docs/09 已设计）：
+1. .github/workflows/release.yml：push tag v* 触发
+2. 多产物：macOS .dmg（universal，ad-hoc 签名）、Windows .msi、Android .apk（自签名）
+3. Web 静态文件打进服务端镜像（同源托管），镜像 linux/amd64 推 DockerHub
+4. 版本号从 tag 注入 Cargo.toml / tauri.conf.json / package.json / /healthz
+5. GitHub Release 附产物 + CHANGELOG
+6. Secrets 已就绪：DOCKERHUB_USERNAME（miaochi）、DOCKERHUB_TOKEN
+7. 安卓 keystore 需在发版前生成并离线保存两份（换 keystore 会导致无法覆盖升级）
 
-之后：M8 CI/CD 发布（GitHub Actions 多平台产物 + DockerHub 镜像）→ M9 联调打包 → M10 安全收尾。
+M8 必须注意：
+- release.yml 的桌面 job 用 macos-14 / windows-latest runner（Tauri 只能在 mac/win 构建）
+- 安卓 job 需在 runner 上装 NDK 与 cargo-ndk
+- 生产部署用固定版本号镜像，不用 latest（回滚靠它）
