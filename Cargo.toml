@@ -5,6 +5,7 @@ members = [
     "crates/pm-core",
     "crates/pm-crypto",
     "crates/pm-client-core",
+    "crates/pm-mobile",
     "crates/pm-server",
     "crates/pm-wasm",
 ]

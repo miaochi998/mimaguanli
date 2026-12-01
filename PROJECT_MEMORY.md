@@ -169,6 +169,37 @@ Tauri 应用实际启动窗口正常；Playwright 打开页面验证了解锁页
 CI 调整：新增 web job（pnpm install → tsc --noEmit → vite build）；Rust job 改为
 `cargo clippy/test --workspace --exclude pm-desktop`，并显式 `cargo build -p pm-server`
 保证 e2e 测试能 spawn 到二进制。
+- [2026-12-01 11:54] [工作记录] M6 完成：WASM 加密 + Web 全流程跑通，含安全漏洞修复 — 回合 20 完成 M6 Web 端，commit 9f61459 已推送，CI 三 job 全绿。
+
+交付 crates/pm-wasm（wasm-bindgen）：
+- pre_derive：一次 Argon2id 产出 auth_key/enc_key/cache_key（避免登录与解锁各算一次）
+- unlock_with_preauth / WebVault：search / detail / reveal / encrypt_item / prepare_space
+- make_register_material：初始化全部密钥材料 + base32 恢复码
+- parse_preview：本地解析预览
+- crate 配置要点：uuid 需 js feature、getrandom 需 js feature、wasm-opt 需显式
+  --enable-bulk-memory/--enable-nontrapping-float-to-int
+
+交付 apps/web：
+- 自动识别未初始化（GET /auth/status）→ 创建管理员 → 恢复码展示与强制确认 → 自动登录
+- 解锁页 / 主界面 / 详情 / 粘贴新建，Workspace.tsx 与桌面端完全共用
+- 严格 CSP（script-src 'self'、wasm-unsafe-eval、frame-ancestors none、form-action none）
+- 不持久化任何密钥，刷新即锁
+- 产物：WASM 636KB + JS 168KB(gzip 55KB)
+
+新增 crates/pm-client-core/src/view.rs：展示模型与打码规则抽到公共层，桌面/Web 共用。
+
+服务端调整：
+- GET /auth/status（前端据此显示「创建管理员」还是登录页）
+- register 支持客户端指定 user id（客户端需先拿它构造 recovery AAD）
+- create_space 放开 Web 端限制（原设计把它归为高危，会让纯 Web 用户无法起步）
+
+Playwright 真实浏览器 E2E（vite 5173 + 本地 pm-server 18080 + 真实 WASM）：
+首次使用→建管理员→恢复码→自动登录→建空间→粘贴真实样本→解析预览(4+3+5)→
+保存→列表→详情→reveal 明文，全流程通过。
+
+双重审查修复（安全）：详情页「原始文本」区直接渲染 raw_text，两个登录密码明文可见，
+所有字段级打码失效。已改为默认折叠 + 显式「显示原文」，两端同步。
+另修复阻断性缺口：无空间时无法建卡，补 POST /spaces 与两端「新建空间」入口。
 
 ## 经验教训 Lessons Learned
 
@@ -270,26 +301,37 @@ CI 调整：新增 web job（pnpm install → tsc --noEmit → vite build）；R
 3. 前后端分开实现时，必须写「真实 spawn 服务端进程 + 真实 HTTP」的端到端联调测试。两边各自单测都过，但字段名、base64 编码、AAD 上下文任何一处不一致，只会在联调时炸，且错误通常表现为「解密失败」，无法定位是哪一侧。做法：测试里 Command::spawn 服务端二进制（路径用 CARGO_MANIFEST_DIR 相对定位）、轮询 /healthz 等就绪、跑完整链路、Assert 明文还原。
 
 附带：Tauri 2 的 generate_context! 在编译期要求 icons/icon.png 存在，否则报 `failed to open icon`。用 Pillow 生成一张 1024×1024 源图后执行 `pnpm tauri icon <png>` 可一次生成全套（含 icns/ico/android/ios 各尺寸）。
+- [2026-12-01 11:54] [经验教训] Web 端五条经验：原文泄露是打码最隐蔽的失效、高危操作按「是否影响他人」分类、一次派生减半等待 — 打码与 Web 端的五条经验：
+
+1. 「原文泄露」是打码体系最隐蔽的失效方式。打码发生在「字段」这一层，而 raw_text 是绕开字段的整段原始文本。只要有任何一个界面直接渲染原文（详情页的「原始文本」区、搜索结果摘要、导出、复制全部），字段级打码就全部白做——而界面看起来完全正常，不点进去根本发现不了。规则：凡是能拿到 raw_text 的地方，一律默认折叠或遮蔽，展开要用户显式操作。
+
+2. Web 端的「高危操作」分类标准应该是「是否影响他人」，不是「是否写数据」。创建空间只是给自己生成一把新密钥（不涉及他人），可开放；成员管理与密钥轮换涉及他人权限与全空间重加密，必须禁止。按「写操作」一刀切会把产品做到不可用（没有空间就无法建卡）。
+
+3. 浏览器里 Argon2id(64MiB×3) 约 1~2 秒。登录前要它派生 auth_key、解锁时又要它派生 enc_key，各算一次就是 2~4 秒卡顿。解法：一次派生同时产出多个子密钥并传递中间态，用户等待时间直接减半。
+
+4. 功能完整性要在实现后走一遍「全新用户从零开始」的完整路径。M6 做完时 Web 端能登录、能搜索，但登录后是空界面——没有空间就无法建卡，两端都没有创建入口。这类阻断性缺口单看模块测试发现不了，只有真的扮演一个新用户点一遍才会暴露。
+
+5. WASM 工具链的稳定配方（已验证）：`rustup target add wasm32-unknown-unknown` + 官方脚本装 wasm-pack；`uuid` 与 `getrandom` 都要开 `js` feature；新版 Rust 产物需在 Cargo.toml 的 `[package.metadata.wasm-pack.profile.release]` 里显式给 wasm-opt 加 `--enable-bulk-memory --enable-nontrapping-float-to-int`；wasm-bindgen 不支持无 `self` 的关联函数（静态方法要放顶层）；workspace 的 `strip = true` 会导致 target_features 段缺失的警告（不影响构建）。
 
 ## 行动指南 Action Guide
 
-- [2026-11-30 16:22] [行动指南] 下一步：M6 Web 端（WASM）（M5 已完成，115 测试全绿） — M5 已完成（回合 18，commit 7ac0dde + CI 修正），CI 三 job 全绿，全 workspace 115 项测试通过。
+- [2026-11-30 16:22] [行动指南] 下一步：M7 安卓端（M6 已完成，Web 全流程跑通） — M6 已完成（回合 20，commit 9f61459），CI 三 job 全绿，115 项测试通过。三端架构中桌面与 Web 已跑通。
 
-当前进度：M1 ✅ M2 ✅ M3 ✅ M4 ✅ M5 ✅ → 下一步 M6 Web 端。
+当前进度：M1~M6 ✅ → 下一步 M7 安卓端。
 
-M6 范围（把加密能力搬进浏览器）：
-1. pm-crypto / pm-core / pm-client-core 编译为 WASM（wasm32-unknown-unknown + wasm-bindgen）
-   - getrandom 需开 js feature（用 crypto.getRandomValues）
-   - Argon2id 64MiB 在浏览器约 1~2 秒，UI 必须有进度提示
-   - 体积预估 300~600 KB，用 wasm-opt -Oz 压缩
-2. Web 前端复用 apps/desktop 的 React 组件（搜索/详情/粘贴建卡），但换成 WASM 调用
-3. 六条加固（docs/08 §3.1）一条都不能省：
-   W1 严格 CSP / W2 零第三方脚本 / W3 纯文本渲染（禁 innerHTML）
-   W4 密钥只驻内存不写 localStorage / W5 不做「记住此设备」/ W6 安全响应头
-4. 静态文件由 pm-app 同源托管在 /，API 在 /api/v1，无需 CORS
-5. Web 端不做高危操作（成员管理/密钥轮换/TOTP/改主密码），由服务端按 device_type=web 返回 403
-6. 用 Playwright 做真实浏览器测试（规则要求）
+M7 范围：
+1. Kotlin + Jetpack Compose 工程（apps/android）
+2. uniffi 绑定 pm-crypto / pm-core / pm-client-core（复用同一份加密实现，不重写）
+   - 已确认本机已有 aarch64-linux-android / armv7-linux-androideabi / i686-linux-android / x86_64-linux-android 四个 target
+   - 需要 Android SDK + NDK；cargo-ndk 用于交叉编译
+3. 能力范围：登录、搜索、看卡片、复制密码、粘贴建卡（不做编辑/删除/成员管理/轮换）
+4. Android Keystore 保存设备解锁密钥（不存主密码明文）
+5. 自签名 APK，keystore 必须固定并离线保存两份（换 keystore 会导致无法覆盖升级）
 
-已确认的结论：CI 里 Rust job 必须 `--exclude pm-desktop`（tauri 在 Ubuntu 缺 libwebkit2gtk/glib）；桌面端构建只能放 macOS/Windows runner。
+M7 必须遵守：
+- 密钥不出 Rust core，Kotlin 侧只拿打码后的展示模型（与桌面/Web 一致，复用 pm-client-core::view）
+- 卡片内容纯文本渲染，不做 HTML
+- 「原始文本」一律默认折叠（M6 学到的教训）
+- 三端共用 vectors.json，安卓侧跑通同一份加密向量后再写 UI
 
-之后：M7 安卓 → M8 CI/CD 发布 → M9 联调打包 → M10 安全收尾。
+之后：M8 CI/CD 发布（GitHub Actions 多平台产物 + DockerHub 镜像）→ M9 联调打包 → M10 安全收尾。

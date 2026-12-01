@@ -62,3 +62,11 @@ logs/
 # ---- Tauri ----
 apps/desktop/src-tauri/gen/schemas/
 apps/desktop/dist/
+
+# ---- Android ----
+apps/android/.gradle/
+apps/android/build/
+apps/android/app/build/
+apps/android/local.properties
+apps/android/app/src/main/jniLibs/
+apps/android/app/src/main/java/uniffi/

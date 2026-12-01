@@ -1,0 +1,28 @@
+[package]
+name = "pm-mobile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "安卓端绑定：通过 uniffi 把 pm-client-core 暴露给 Kotlin"
+
+[lib]
+# cdylib 给 xxxxx.so 用；staticlib 便于将来 iOS
+crate-type = ["cdylib", "staticlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi_bindgen.rs"
+
+[dependencies]
+pm-core = { path = "../pm-core" }
+pm-client-core = { path = "../pm-client-core" }
+pm-crypto = { path = "../pm-crypto" }
+
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+uuid = { version = "1", features = ["v4"] }
+
+uniffi = { version = "0.28", features = ["cli"] }
+thiserror.workspace = true
