@@ -208,7 +208,11 @@ jobs:
   # ---------------------------------------------------------------------------
   release:
     name: 创建 GitHub Release
-    needs: [desktop-macos, desktop-windows, android]
+    needs: [desktop-macos, desktop-windows, android, docker]
+    # 关键：needs 里任何一个 job 失败（哪怕它自己 continue-on-error）都会让下游
+    # 默认被 skip。用 always() 保证「只要还有产物就发布」——macOS 产物缺失时
+    # 其余平台的产物照样要能发出去。
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
