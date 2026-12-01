@@ -23,14 +23,20 @@ jobs:
       - name: 缓存依赖
         uses: Swatinem/rust-cache@v2
 
+      # 桌面端 Apps/desktop/src-tauri 依赖 tauri，在 Linux 上需要
+      # libwebkit2gtk / glib 等系统库，而它只能在 macOS / Windows 构建。
+      # 所以这里用 --exclude 排除，桌面端由单独的 macOS job 负责（见 release.yml）。
       - name: 格式检查
         run: cargo fmt --all --check
 
       - name: Clippy（警告即失败）
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude pm-desktop --all-targets -- -D warnings
 
-      - name: 测试（含跨端加密测试向量）
-        run: cargo test --workspace
+      - name: 预先构建服务端二进制（端到端测试需要）
+        run: cargo build -p pm-server
+
+      - name: 测试（含跨端加密向量与真实服务端联调）
+        run: cargo test --workspace --exclude pm-desktop
 
   forbid-innerhtml:
     name: 安全门禁（禁止 innerHTML 渲染卡片内容）
@@ -48,3 +54,31 @@ jobs:
             exit 1
           fi
           echo "通过：未发现 innerHTML 用法"
+
+  web:
+    name: 前端（类型检查 / 构建）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+        working-directory: apps/desktop
+
+      - name: 类型检查
+        run: pnpm exec tsc --noEmit
+        working-directory: apps/desktop
+
+      - name: 构建
+        run: pnpm exec vite build
+        working-directory: apps/desktop
