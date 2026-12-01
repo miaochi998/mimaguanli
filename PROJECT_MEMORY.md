@@ -221,6 +221,33 @@ Playwright 真实浏览器 E2E（vite 5173 + 本地 pm-server 18080 + 真实 WAS
 
 构建产物不入库：jniLibs/、uniffi 生成的 Kotlin、build/、local.properties 均已在 .gitignore。
 构建流程记录在 docs/10-安卓端.md。
+- [2026-12-01 16:18] [工作记录] M8 完成：发布流水线 + 镜像实跑验证（Web 与 API 同源单容器） — 回合 24 完成 M8 CI/CD，已推送，CI 绿。
+
+交付：
+- `.github/workflows/release.yml`（tag v* 触发）：docker job 用 buildx 构建 linux/amd64
+  镜像（内含 Web 静态）推 DockerHub 两个 tag；desktop-macos（macos-14，universal dmg）；
+  desktop-windows（windows-latest，msi）；android（ubuntu + NDK + cargo-ndk，三 ABI APK）；
+  release job 汇总产物建 GitHub Release 并写签名/打开方式说明
+- `docker/Dockerfile` 四阶段：wasm-builder（wasm-pack）→ web-builder（vite）→
+  server-builder（cargo）→ debian-slim 运行时（非 root uid 10001、HEALTHCHECK、
+  PM_ALLOWED_HOSTS 预设、TZ）
+- `docker/docker-compose.yml`：Portainer 独立堆栈 + external network pm_pm-net
+  （更新应用不重启 Caddy/ACME/CoreDNS），镜像用固定版本号
+- `scripts/set-version.sh`：注入 Cargo.toml / 两个 package.json / tauri.conf.json /
+  build.gradle.kts（versionCode 按主次补丁换算，已验证 0.2.0 → 200）
+- `CHANGELOG.md`、`.dockerignore`
+
+镜像实跑验证（本地 arm64 构建）：容器 15s healthy；/healthz ok；GET / 返回 Web
+index.html（含严格 CSP）；/api/v1/auth/status 正常；静态产物 js 169K + css 5.4K +
+wasm 625K，WASM 可经 HTTP 加载；镜像 157MB。Web 与 API 同源托管在单容器内成立。
+
+踩坑：pnpm 的 minimumReleaseAge 策略导致 Docker 中 `pnpm install --frozen-lockfile`
+失败（拒绝刚发布的上游 rollup 包），本地未开启该策略故不复现。已加
+`--config.minimum-release-age=0` 并在两个 package.json 固定 packageManager 版本。
+
+验证策略：开发机 arm64，buildx 构建 amd64 需 qemu，Rust 编译 20 分钟无进展。
+改为本地用原生架构验证 Dockerfile 逻辑（COPY 路径/构建链/二进制能否起），
+amd64 的正确性交给原生 x86 的 CI。已写入 docs/09 §9.2。
 
 ## 经验教训 Lessons Learned
 
@@ -347,32 +374,43 @@ Playwright 真实浏览器 E2E（vite 5173 + 本地 pm-server 18080 + 真实 WAS
 4. 用 adb 自动化测 Android UI 时，**不要靠截图估算坐标**——截图是缩放预览，估出来会偏几百像素，点击落到错误的输入框。正确做法：`adb shell uiautomator dump` 导出 XML，解析 node 的 bounds 得到精确中心点，再 input tap。同理 `input text` 里空格要写 %s。
 
 5. Android 默认禁止明文 HTTP。测试连本地服务端需要 network_security_config.xml，并把 domain 限定在 10.0.2.2 / localhost，生产域名仍然强制 HTTPS——不要把 usesCleartextTraffic 全局打开。
+- [2026-12-01 16:18] [经验教训] 构建发布三条经验：pnpm最小发布年龄、跨架构验证分工、镜像必须实跑验证 — 构建与发布的三条经验：
+
+1. pnpm 的 `minimumReleaseAge` 供应链策略会让「lockfile 稍旧」的构建直接失败。症状：本地 `pnpm install` 正常，Docker/CI 里却报某些包「published within the minimumReleaseAge cutoff」而 exit 1。原因是不一定所有环境都关掉了该策略。解法：install 时加 `--config.minimum-release-age=0`，并在 package.json 里用 `packageManager` 字段锁定 pnpm 版本，保证三处行为一致。
+
+2. 开发机架构与被构建镜像架构不同时，不要硬等 qemu 模拟编译。实测 arm64 机器用 buildx 构建 linux/amd64 镜像，Rust 编译 20 分钟无进展。正确分工：**本地用原生架构验证 Dockerfile 逻辑**（COPY 路径对不对、wasm-pack/vite/cargo 能否跑通、二进制能否启动、静态文件是否就位），**架构与平台正确性交给原生 runner 的 CI**。这个分工要写进文档，否则下次又会有人在那里干等。
+
+3. 「镜像构建成功」不等于「镜像能用」。必须 `docker run` 起来再验证：健康检查状态、`/healthz`、静态首页、API 端点、关键静态资源（如 WASM）能否通过 HTTP 加载。这次正是靠实跑才确认「Web 与 API 同源托管在单容器内」这个设计真的成立。
+
+附带：多阶段 Dockerfile 里 `cargo build -p xxx` 仍会解析整个 workspace，因此所有成员的 Cargo.toml 都必须在构建上下文里（.dockerignore 不能把它们裁掉），否则 workspace 解析失败。
 
 ## 行动指南 Action Guide
 
-- [2026-11-30 16:22] [行动指南] 下一步：M8 CI/CD 发布（M7 已完成，三端闭环） — M7 已完成（回合 22，commit 0d84f62），已在 Android 16 模拟器（arm64-v8a）实机验证，CI 绿。
+- [2026-11-30 16:22] [行动指南] 下一步：M9 联调打包（M8 已完成，镜像实跑通过） — M8 已完成（回合 24），CI 绿，镜像实跑验证通过。
 
-当前进度：M1~M7 ✅ → 下一步 M8 CI/CD 发布。三端架构闭环：桌面（Tauri 原生）/ Web（WASM）/ 安卓（uniffi）共用同一份 pm-crypto 与 pm-client-core::view。
+当前进度：M1~M8 ✅ → 下一步 M9 联调打包（真实环境）。代码侧功能已基本齐全。
 
-M7 已验证的关键事实：
-- APK 13MB（含 arm64-v8a / armeabi-v7a / x86_64 三份 libpm_mobile.so）
-- 模拟器上登录成功，Argon2id 在 arm64 正常，同步/解密/打码/分组解析全部正确
-- 构建三步（docs/10）：cargo build -p pm-mobile → uniffi-bindgen 生成 Kotlin →
-  cargo ndk 交叉编译 → ./gradlew assembleDebug
-- 环境：SDK 无 android-35（用 34）、NDK 28.2.13676358、JDK 21、
-  Gradle wrapper 固定 8.11.1（系统 9.2.1 与 AGP 8.7 不兼容）、AGP 8.7.3、Kotlin 2.0.21
-- rust-toolchain.toml 已固定 1.99.0，CI 也用它
+已落地的发布设施：
+- `.github/workflows/release.yml`：tag v* 触发 → DockerHub 镜像 + macOS dmg + Windows msi + Android apk → GitHub Release
+- `docker/Dockerfile`：四阶段（wasm-builder → web-builder → server-builder → debian-slim 运行时）
+- `docker/docker-compose.yml`：Portainer 独立堆栈 + 外部网络 pm_pm-net
+- `scripts/set-version.sh`：tag 版本注入（已验证 0.2.0 → versionCode 200）
+- `CHANGELOG.md`、`.dockerignore`
 
-M8 范围（docs/09 已设计）：
-1. .github/workflows/release.yml：push tag v* 触发
-2. 多产物：macOS .dmg（universal，ad-hoc 签名）、Windows .msi、Android .apk（自签名）
-3. Web 静态文件打进服务端镜像（同源托管），镜像 linux/amd64 推 DockerHub
-4. 版本号从 tag 注入 Cargo.toml / tauri.conf.json / package.json / /healthz
-5. GitHub Release 附产物 + CHANGELOG
-6. Secrets 已就绪：DOCKERHUB_USERNAME（miaochi）、DOCKERHUB_TOKEN
-7. 安卓 keystore 需在发版前生成并离线保存两份（换 keystore 会导致无法覆盖升级）
+镜像实测结论（本地 arm64 构建）：容器 15 秒 healthy；/healthz 正常；GET / 返回 Web
+index.html（含严格 CSP）；/api/v1/auth/status 正常；静态产物完整（js 169K/css 5.4K/
+wasm 625K）且 WASM 可经 HTTP 加载；镜像 157MB。Web 与 API 同源托管在单容器内成立。
 
-M8 必须注意：
-- release.yml 的桌面 job 用 macos-14 / windows-latest runner（Tauri 只能在 mac/win 构建）
-- 安卓 job 需在 runner 上装 NDK 与 cargo-ndk
-- 生产部署用固定版本号镜像，不用 latest（回滚靠它）
+M9 范围（真实环境联调）：
+1. 部署 pm-app 到 192.168.2.10（Portainer 堆栈，镜像用固定版本号）
+2. 验证 app.bonnei.com（三端）与 mima.bonnei.com（Web）访问
+3. 首次初始化 → 建管理员 → 桌面端/Web/安卓 三端连真实服务器做一轮完整业务验证
+4. 备份与恢复演练（取一份 /srv/pm/data/backup 的快照，验证可读）
+5. 打首个 tag v0.1.0 走完整发布流程
+
+M9 前置（需运维/用户确认，均不阻塞继续写代码）：
+- 证书加入 mima.bonnei.com（现仅 app.bonnei.com 单域名）
+- 运维 Q1/Q4/Q5：源码如何送达 .10、.10 能否访 crates.io、Caddy 是否已配 reverse_proxy pm-app:8080
+- 安卓正式签名 keystore（当前产物是 debug 签名；keystore 一旦定下不能换）
+
+之后：M10 安全收尾（TOTP、恢复码页面、剪贴板自动清除、全局快捷键、审计查询界面）。

@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>账号记事本 · 部署对接提问单（转发给运维 AI）</title>
+<style>
+  :root { --fg:#1a1a1a; --muted:#666; --line:#e3e3e3; --accent:#2563eb; --bg:#fafafa; }
+  * { box-sizing: border-box; }
+  body {
+    margin:0; padding:24px 16px 64px;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    color:var(--fg); background:var(--bg); line-height:1.7;
+  }
+  .wrap { max-width: 900px; margin:0 auto; }
+  h1 { font-size:20px; margin:0 0 6px; }
+  .sub { color:var(--muted); font-size:13px; margin:0 0 18px; }
+  .bar {
+    position:sticky; top:0; z-index:10;
+    display:flex; gap:12px; align-items:center;
+    padding:12px 0; margin:0 0 14px;
+    background:var(--bg);
+  }
+  button {
+    font-size:15px; font-weight:600; color:#fff; background:var(--accent);
+    border:none; border-radius:8px; padding:12px 22px; cursor:pointer;
+    transition:background .15s, transform .05s;
+  }
+  button:hover { background:#1d4ed8; }
+  button:active { transform:scale(.98); }
+  button.ok { background:#16a34a; }
+  .hint { font-size:12px; color:var(--muted); }
+  pre {
+    margin:0; padding:20px 22px;
+    background:#fff; border:1px solid var(--line); border-radius:10px;
+    white-space:pre-wrap; word-break:break-word;
+    font-family:"SF Mono",Menlo,Consolas,"PingFang SC",monospace;
+    font-size:13px; line-height:1.75;
+    user-select:text; -webkit-user-select:text;
+  }
+  #src { position:absolute; left:-9999px; top:0; }
+  @media (max-width:520px){ pre{font-size:12.5px; padding:16px;} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>部署对接提问单 · 账号记事本（pm-app）</h1>
+  <p class="sub">点按钮复制全文，转发给服务器运维 AI。共 6 组 14 问，其中 A 组会直接卡住部署，请优先回答。</p>
+
+  <div class="bar">
+    <button id="copyBtn">复制全部</button>
+    <span class="hint" id="hint">复制后到另一个会话里粘贴即可</span>
+  </div>
+
+  <textarea id="src" readonly>你是服务器运维 AI。我是「账号记事本」（容器名 pm-app）的开发者。上一轮你已经把网络、证书、WireGuard 与容器栈（pm-caddy / pm-acme / pm-dns）准备好了，这一轮要正式部署应用。
+
+**重要变化：交付方式变了。** 之前说「源码给 .10 由你 docker build」，现在不需要了——我在 GitHub 配好了 Actions，打 tag 会自动构建镜像并推送到 DockerHub。你只需要 `docker pull`。所以「源码怎么送到 .10」「.10 能不能访 crates.io」这两个问题不再需要回答。
+
+请按编号逐条回答，能给具体数值/结论的请给具体值，不确定的写「不确定，需实测」，但不要省略编号。
+
+────────────────────────────
+A 组：镜像拉取（卡住部署，请先答）
+────────────────────────────
+A1. .10 能否直接访问 hub.docker.com 拉取 miaochi/mimaguanli 镜像？如果国内网络不稳定，你是否需要配置镜像加速器，或者由我 docker save 成 tar 再交给你 docker load 中转？
+A2. 镜像约 157MB。/var/lib/docker 所在分区的剩余空间是否充足？
+
+────────────────────────────
+B 组：容器与网络
+────────────────────────────
+B1. Caddy 是否已经配置了 reverse_proxy pm-app:8080？如果没有，我把 Caddyfile 片段发给你，由你合进去。
+B2. 我的 compose 用的是「独立堆栈 + 外部网络」，网络名写的是 pm_pm-net。请确认这个网络的准确名称，以及是否允许新建的堆栈接入它。
+B3. 容器内进程以 uid=10001 运行，需要 /srv/pm/data 对该 uid 可写。目前该目录的 owner / 权限是什么？需要我改成什么，还是由你调整？
+
+────────────────────────────
+C 组：证书（阻塞 Web 端独立域名）
+────────────────────────────
+C1. 当前证书是 CN=app.bonnei.com、单域名、无通配符。如果 Web 端要用 mima.bonnei.com，必须重签加入该域名（或改通配符 *.bonnei.com）。请回答：能否直接重签？重签会不会影响 app.bonnei.com 当前可用？重签 + Caddy reload 期间 TLS 大概中断多久？
+C2. 如果暂时不重签，Web 端先用 https://app.bonnei.com/ （与 API 同源，功能完全一致，只是域名不同），是否可以接受？
+
+────────────────────────────
+D 组：数据与备份
+────────────────────────────
+D1. 应用会在容器内每天 02:00 执行 VACUUM INTO，把自洽快照写到 /srv/pm/data/backup/pm-YYYYMMDD.db，保留 30 天。请确认你的备份流程是打包整个 /srv/pm/data，还是只打包 backup/ 子目录？我建议**只打包 backup/**，因为直接 tar 正在写的 pm.db + WAL 可能得到不一致的库。
+D2. NAS 从 .10 拉取的执行时间与保留策略是什么？
+D3. 能否安排一次恢复演练：从 backup/ 里取一份快照，用临时容器跑起来，验证库可读、表结构正确？
+
+────────────────────────────
+E 组：部署与回滚
+────────────────────────────
+E1. 以后每次更新我给出一个新的镜像 tag（例如 v0.1.0）。你在 Portainer 里的操作是不是「改 compose 里的 image tag → Update the stack」？
+E2. 更新前你能不能先确认当天 /srv/pm/data/backup/ 里已有快照？
+E3. 回滚是不是把 tag 改回上一个版本重新部署即可？大概需要多久？
+
+────────────────────────────
+F 组：可靠性
+────────────────────────────
+F1. .10 有 UPS 吗？断电后能撑多久？
+F2. 服务宕机有没有告警渠道（邮件 / Telegram / 微信）？还是只能人工发现？
+
+────────────────────────────
+回答优先级
+────────────────────────────
+时间有限的话请按此顺序：A1 → B1 → B3 → C1 → E1，其余可简答。</textarea>
+
+  <pre id="view"></pre>
+</div>
+
+<script>
+(function () {
+  var src = document.getElementById('src');
+  var view = document.getElementById('view');
+  var btn = document.getElementById('copyBtn');
+  var hint = document.getElementById('hint');
+
+  view.textContent = src.value;
+
+  function done() {
+    btn.textContent = '已复制 ✓';
+    btn.classList.add('ok');
+    hint.textContent = '已复制 ' + src.value.length + ' 字符，去粘贴吧';
+    setTimeout(function () {
+      btn.textContent = '复制全部';
+      btn.classList.remove('ok');
+      hint.textContent = '复制后到另一个会话里粘贴即可';
+    }, 2600);
+  }
+
+  function fallbackCopy() {
+    var ta = document.createElement('textarea');
+    ta.value = src.value;
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    if (ok) { done(); } else {
+      hint.textContent = '浏览器拒绝了自动复制，请手动全选下方文本（⌘A / Ctrl+A）后复制';
+    }
+  }
+
+  btn.addEventListener('click', function () {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(src.value).then(done, fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
+  });
+})();
+</script>
+</body>
+</html>
