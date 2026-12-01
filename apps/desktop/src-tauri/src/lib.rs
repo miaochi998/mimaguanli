@@ -16,6 +16,7 @@ pub fn run() {
             commands::app_search,
             commands::app_item_detail,
             commands::app_reveal,
+            commands::app_create_space,
             commands::app_create_item,
             commands::app_parse_preview,
             commands::app_sync,

@@ -107,6 +107,12 @@ pub struct PreloginResp {
 
 #[derive(Debug, Deserialize)]
 pub struct RegisterReq {
+    /// 可选：由客户端生成。
+    ///
+    /// 客户端需要用 user_id 构造 `enc_master_for_recovery` 的 AAD，
+    /// 所以这个 id 必须在注册前就确定。
+    #[serde(default)]
+    pub id: Option<String>,
     pub employee_no: String,
     pub email: String,
     pub display_name: String,
@@ -476,6 +482,15 @@ pub struct LoginReqForPrelogin {
     pub email: String,
 }
 
+/// `GET /api/v1/auth/status`
+///
+/// 告诉客户端「这个服务器是否已经初始化」。未初始化时前端才显示
+/// 「创建管理员」入口——否则所有人都会看到一个点了就报错的按钮。
+pub async fn status(State(st): State<AppState>) -> AppResult<Json<serde_json::Value>> {
+    let initialized = st.db.call(|c| Ok(count_users(c)? > 0)).await?;
+    Ok(Json(serde_json::json!({ "initialized": initialized })))
+}
+
 /// `POST /api/v1/auth/register`
 ///
 /// 仅在**数据库为空**时允许，用于创建首个管理员。
@@ -520,7 +535,14 @@ pub async fn register(
     let auth_key_hash = hash_secret(&b64_encode(&auth_key))?;
     let recovery_proof_hash = hash_secret(&b64_encode(&recovery_proof))?;
 
-    let user_id = uuid::Uuid::new_v4().to_string();
+    let user_id = match req.id {
+        Some(id) => {
+            uuid::Uuid::parse_str(&id)
+                .map_err(|_| AppError::BadRequest("id 必须是 UUID".into()))?;
+            id
+        }
+        None => uuid::Uuid::new_v4().to_string(),
+    };
     let now = db::now_iso();
     let kdf_params = serde_json::to_string(&req.kdf_params)
         .map_err(|_| AppError::BadRequest("kdf_params 不是合法 JSON".into()))?;

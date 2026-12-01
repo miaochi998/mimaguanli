@@ -147,6 +147,34 @@ impl Api {
         json_or_err(resp).await
     }
 
+    pub async fn create_space(
+        &self,
+        id: &str,
+        name_enc_b64: &str,
+        key_version: u32,
+        enc_space_key_b64: &str,
+    ) -> Result<(), String> {
+        let resp = self
+            .req(reqwest::Method::POST, "/spaces")
+            .json(&serde_json::json!({
+                "id": id,
+                "name_enc": name_enc_b64,
+                "key_version": key_version,
+                "enc_space_key": enc_space_key_b64,
+            }))
+            .send()
+            .await
+            .map_err(|e| format!("创建空间失败：{e}"))?;
+
+        if resp.status().is_success() {
+            Ok(())
+        } else {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            Err(format!("创建空间失败（{status}）：{body}"))
+        }
+    }
+
     pub async fn report_view(&self, space_id: &str, item_id: &str) -> Result<(), String> {
         let resp = self
             .req(reqwest::Method::POST, "/audit/report")

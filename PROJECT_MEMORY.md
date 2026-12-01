@@ -145,6 +145,30 @@
 新增 examples/demo.rs：真实样本演示解析→打码→加密→搜索→缓存，已实际运行验证输出正确（密文不含明文、两个登录密码正确分组、拼音首字母可搜）。
 
 双重审查修复：infer_kind 里「法定代表人」不含「法人」子串导致法人字段不打码（见 lessons）。
+- [2026-12-01 11:24] [工作记录] M5 完成：Tauri 2 + React 桌面端跑通，含真实服务端联调测试 — 回合 18 完成 M5 桌面端，commits 7ac0dde + CI 修正已推送，CI 三 job 全绿。
+
+交付 apps/desktop（Tauri 2 + React 18 + TS + Vite）：
+- 解锁页（邮箱 + 主密码 + 可展开的服务器设置，Argon2id 计算期间有提示文案）
+- 主界面（搜索框自动聚焦、空间侧栏、结果列表显示打码后的关键字段与空间徽标）
+- 卡片详情（按分组展示、点眼睛 reveal 明文且每次写审计、单字段复制、原始文本区）
+- 粘贴新建（实时预览解析结果，原文一字不改）
+- 后端 10 个 Tauri command：app_prelogin/app_login/app_logout/app_session/app_search/
+  app_item_detail/app_reveal/app_create_item/app_parse_preview/app_sync
+- 密钥全部留在 Rust 侧，前端只拿到已打码的展示模型
+- 图标用 Pillow 脚本生成源图后 `pnpm tauri icon` 出全套（含 icns/ico）
+
+端到端联调测试（crates/pm-client-core/tests/e2e_server.rs）：
+真实 spawn target/debug/pm-server 进程 + 真实 HTTP，跑通
+注册→登录→建空间→建卡→GET /sync/changes→Session::unlock→apply_sync→解密→解析→打码。
+这是唯一能发现「两边各自单测都过但协议对不上」的手段。
+
+验证：clippy --workspace -D warnings 零问题；115 项测试全绿；vite build 151KB/gzip 49KB；
+Tauri 应用实际启动窗口正常；Playwright 打开页面验证了解锁页渲染、表单填写后按钮启用、
+服务器设置展开。
+
+CI 调整：新增 web job（pnpm install → tsc --noEmit → vite build）；Rust job 改为
+`cargo clippy/test --workspace --exclude pm-desktop`，并显式 `cargo build -p pm-server`
+保证 e2e 测试能 spawn 到二进制。
 
 ## 经验教训 Lessons Learned
 
@@ -237,27 +261,35 @@
 4. 打码是渲染层行为，绝不写回存储。一旦把打码后的字符串存进库，数据就真丢了。
 
 另（Rust 重复踩点）：中文测试函数名不能含空格；clippy 的 non-snake-case 会拦截含大写缩写的中文标识符（如 `多词_AND_关系` 需改为 `多词_and_关系`）。
+- [2026-12-01 11:24] [经验教训] 桌面端三条经验：macOS 大小写不敏感陷阱、Tauri 只能在 mac/win 构建、必须写真实联调测试 — 桌面端开发的三条经验：
+
+1. macOS 文件系统大小写不敏感：`Main.tsx` 与 `main.tsx` 是同一文件，后写的会静默覆盖先写的。症状是「组件编译时报没有导出成员」「页面白屏」，但不会报文件冲突。命名必须避免仅大小写差异（如 App/工作区 用 Workspace.tsx，入口用 entry.tsx）。适用范围：macOS 默认 APFS 配置；Linux 上不会出现，所以这类 bug 可能在 CI 与本地表现不一致。
+
+2. Tauri 只能在 macOS / Windows 构建。Ubuntu 上编译会因缺少 libwebkit2gtk / glib 系统库而失败（报 `failed to run custom build command for glib-sys`）。CI 的 Rust job 必须 `--workspace --exclude pm-desktop`，桌面端产物交给 macOS/Windows runner。
+
+3. 前后端分开实现时，必须写「真实 spawn 服务端进程 + 真实 HTTP」的端到端联调测试。两边各自单测都过，但字段名、base64 编码、AAD 上下文任何一处不一致，只会在联调时炸，且错误通常表现为「解密失败」，无法定位是哪一侧。做法：测试里 Command::spawn 服务端二进制（路径用 CARGO_MANIFEST_DIR 相对定位）、轮询 /healthz 等就绪、跑完整链路、Assert 明文还原。
+
+附带：Tauri 2 的 generate_context! 在编译期要求 icons/icon.png 存在，否则报 `failed to open icon`。用 Pillow 生成一张 1024×1024 源图后执行 `pnpm tauri icon <png>` 可一次生成全套（含 icns/ico/android/ios 各尺寸）。
 
 ## 行动指南 Action Guide
 
-- [2026-11-30 16:22] [行动指南] 下一步：M5 桌面 UI（M4 已完成，114 测试全绿） — M4 已完成（回合 16，commit 59148a6），全 workspace 114 项测试全绿，CI 通过。
+- [2026-11-30 16:22] [行动指南] 下一步：M6 Web 端（WASM）（M5 已完成，115 测试全绿） — M5 已完成（回合 18，commit 7ac0dde + CI 修正），CI 三 job 全绿，全 workspace 115 项测试通过。
 
-当前进度：M1 ✅ M2 ✅ M3 ✅ M4 ✅ → 下一步 M5 桌面 UI。
+当前进度：M1 ✅ M2 ✅ M3 ✅ M4 ✅ M5 ✅ → 下一步 M6 Web 端。
 
-M5 范围（第一个「能试用」的节点）：
-1. Tauri 2 工程骨架（apps/desktop，Rust 后端 + React 18 + TS + Vite + Tailwind）
-2. 前端页面（对应 docs/05）：解锁页、主界面（搜索框自动聚焦 + 空间侧栏 + 结果列表）、
-   粘贴建卡（实时预览解析结果）、卡片详情（分组展示 + 打码 + 单字段复制）、
-   空间管理、成员管理、设置
-3. Tauri commands 桥接 pm-client-core（解锁/加锁/搜索/建卡/同步）
-4. HTTP 客户端（reqwest）对接 pm-server 的 /api/v1
-5. 全局快捷键（⌘⇧Space）、一键遮蔽（⌘⇧H）、剪贴板 30 秒自动清除
-6. 打包 .dmg（ad-hoc 签名 codesign -s -）/ .msi
+M6 范围（把加密能力搬进浏览器）：
+1. pm-crypto / pm-core / pm-client-core 编译为 WASM（wasm32-unknown-unknown + wasm-bindgen）
+   - getrandom 需开 js feature（用 crypto.getRandomValues）
+   - Argon2id 64MiB 在浏览器约 1~2 秒，UI 必须有进度提示
+   - 体积预估 300~600 KB，用 wasm-opt -Oz 压缩
+2. Web 前端复用 apps/desktop 的 React 组件（搜索/详情/粘贴建卡），但换成 WASM 调用
+3. 六条加固（docs/08 §3.1）一条都不能省：
+   W1 严格 CSP / W2 零第三方脚本 / W3 纯文本渲染（禁 innerHTML）
+   W4 密钥只驻内存不写 localStorage / W5 不做「记住此设备」/ W6 安全响应头
+4. 静态文件由 pm-app 同源托管在 /，API 在 /api/v1，无需 CORS
+5. Web 端不做高危操作（成员管理/密钥轮换/TOTP/改主密码），由服务端按 device_type=web 返回 403
+6. 用 Playwright 做真实浏览器测试（规则要求）
 
-M5 必须遵守：
-- 卡片内容一律 textContent 渲染，禁止 innerHTML（CI 已有门禁）
-- 密钥只在 Tauri Rust 侧，前端拿不到任何密钥
-- UI 不得自己实现加密/解析，一律调用 pm-client-core 与 pm-core
-- 离线只读：断网时输入框禁用并提示
+已确认的结论：CI 里 Rust job 必须 `--exclude pm-desktop`（tauri 在 Ubuntu 缺 libwebkit2gtk/glib）；桌面端构建只能放 macOS/Windows runner。
 
-之后：M6 Web（WASM）→ M7 安卓 → M8 CI/CD → M9 联调打包 → M10 安全收尾。
+之后：M7 安卓 → M8 CI/CD 发布 → M9 联调打包 → M10 安全收尾。

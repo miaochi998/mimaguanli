@@ -20,7 +20,8 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 export function Workspace({ session, onLogout }: { session: SessionInfo; onLogout: () => void }) {
-  const spaces = session.spaces;
+  const [spaces, setSpaces] = useState<SpaceView[]>(session.spaces);
+  const [newSpace, setNewSpace] = useState<string | null>(null);
   const [activeSpace, setActiveSpace] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<ItemView[]>([]);
@@ -92,7 +93,15 @@ export function Workspace({ session, onLogout }: { session: SessionInfo; onLogou
           <span className="count">{items.length}</span>
         </div>
 
-        <div className="side-section">空间</div>
+        <div
+          className="side-section"
+          style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}
+        >
+          <span>空间</span>
+          <button className="icon-btn" title="新建空间" onClick={() => setNewSpace("")}>
+            +
+          </button>
+        </div>
         {spaces.map((s) => (
           <div
             key={s.id}
@@ -193,6 +202,53 @@ export function Workspace({ session, onLogout }: { session: SessionInfo; onLogou
         />
       )}
 
+      {newSpace !== null && (
+        <div className="overlay" onClick={() => setNewSpace(null)}>
+          <div className="modal" style={{ width: 420 }} onClick={(e) => e.stopPropagation()}>
+            <div className="head">
+              <span>新建空间</span>
+            </div>
+            <div className="body">
+              <div className="field">
+                <label>空间名称（如：财务、抖音运营）</label>
+                <input
+                  autoFocus
+                  value={newSpace}
+                  onChange={(e) => setNewSpace(e.target.value)}
+                  placeholder="财务"
+                />
+              </div>
+              <p className="hint">
+                空间是权限的最小单位：同一空间的人可以互相看到对方的卡片。
+              </p>
+            </div>
+            <div className="foot">
+              <button className="btn" onClick={() => setNewSpace(null)}>
+                取消
+              </button>
+              <button
+                className="btn btn-primary"
+                style={{ width: "auto" }}
+                disabled={!newSpace.trim()}
+                onClick={async () => {
+                  try {
+                    const created = await api.createSpace(newSpace.trim());
+                    setSpaces((prev) => [...prev, created]);
+                    setActiveSpace(created.id);
+                    setNewSpace(null);
+                    showToast("空间已创建");
+                  } catch (e) {
+                    showToast(errText(e));
+                  }
+                }}
+              >
+                创建
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {toast && <div className="toast">{toast}</div>}
     </div>
   );
@@ -214,9 +270,11 @@ function DetailPanel({
   onClose: () => void;
 }) {
   const [sections, setSections] = useState<SectionView[]>(detail.sections);
+  const [showRaw, setShowRaw] = useState(false);
 
   useEffect(() => {
     setSections(detail.sections);
+    setShowRaw(false);
   }, [detail]);
 
   async function reveal(si: number, fi: number) {
@@ -266,9 +324,28 @@ function DetailPanel({
         </div>
       ))}
 
+      {/* 原始文本默认折叠：正文里含明文密码，一打开就全暴露等于打码失效 */}
       <div className="sec">
-        <div className="sec-title">原始文本</div>
-        <div className="raw">{detail.raw_text}</div>
+        <div
+          className="sec-title"
+          style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}
+        >
+          <span>原始文本</span>
+          <button
+            className="btn"
+            style={{ padding: "1px 8px", fontSize: 11 }}
+            onClick={() => setShowRaw((v) => !v)}
+          >
+            {showRaw ? "隐藏" : "显示原文"}
+          </button>
+        </div>
+        {showRaw ? (
+          <div className="raw">{detail.raw_text}</div>
+        ) : (
+          <p className="hint" style={{ margin: 0 }}>
+            原文包含明文，默认不展开。
+          </p>
+        )}
       </div>
     </div>
   );

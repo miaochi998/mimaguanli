@@ -57,14 +57,31 @@ pub struct Session {
 
 impl Session {
     /// 用主密码解锁。
+    ///
+    /// 会执行一次 Argon2id（64 MiB / 3 轮）。如果调用方已经算过一次
+    /// （例如登录前为了拿 auth_key），应改用 [`Session::unlock_with_keys`]，
+    /// 否则浏览器端会白等 1~2 秒。
     pub fn unlock(password: &str, bundle: UnlockBundle) -> Result<Self> {
-        // 1. 主密码 → MK → 子密钥
         let mk = kdf::derive_master_key(password.as_bytes(), &bundle.kdf_salt, bundle.kdf_params)?;
         let mk = Zeroizing::new(mk);
-        let enc_key = Zeroizing::new(kdf::derive_enc_key(&mk)?);
-        let cache_key = Zeroizing::new(kdf::derive_cache_key(&mk)?);
+        let enc_key = kdf::derive_enc_key(&mk)?;
+        let cache_key = kdf::derive_cache_key(&mk)?;
+        Self::unlock_with_keys(enc_key, cache_key, bundle)
+    }
 
-        // 2. 解出私钥
+    /// 用已经派生好的 `enc_key` / `cache_key` 解锁。
+    ///
+    /// 调用方必须保证这两个密钥确实来自同一个主密码 —— 这是 Web 端为了
+    /// 避免重复计算 Argon2id 而使用的路径。
+    pub fn unlock_with_keys(
+        enc_key: [u8; 32],
+        cache_key: [u8; 32],
+        bundle: UnlockBundle,
+    ) -> Result<Self> {
+        let enc_key = Zeroizing::new(enc_key);
+        let cache_key = Zeroizing::new(cache_key);
+
+        // 解出私钥
         let sk_bytes = aead::open(&enc_key, aad::privkey(), &bundle.enc_private_key)?;
         let sk_arr: [u8; 32] = sk_bytes
             .as_slice()
@@ -108,6 +125,11 @@ impl Session {
 
     pub fn user_id(&self) -> &str {
         &self.user_id
+    }
+
+    /// 自己的 X25519 公钥（接收空间密钥封装用）。
+    pub fn public_key(&self) -> [u8; 32] {
+        self.keypair.public_bytes()
     }
 
     pub fn spaces(&self) -> impl Iterator<Item = &Space> {

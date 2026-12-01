@@ -76,12 +76,17 @@ pub struct CreateSpaceReq {
 }
 
 /// `POST /api/v1/spaces`
+///
+/// **Web 端允许创建空间。**
+///
+/// 最初的设计把空间创建归为「高危操作」，但那样会让只用浏览器的用户彻底
+/// 无法起步——没有空间就建不了卡片。实际风险对比：创建空间只是为自己生成
+/// 一把新密钥，不涉及任何他人的权限；真正的高危是成员管理与密钥轮换。
 pub async fn create_space(
     State(st): State<AppState>,
     auth: AuthUser,
     Json(req): Json<CreateSpaceReq>,
 ) -> AppResult<(StatusCode, Json<serde_json::Value>)> {
-    deny_web(&auth)?;
     ensure_admin(&auth)?;
 
     // 空间 id 由客户端生成，必须是合法 UUID（同时避免奇怪字符串入库）

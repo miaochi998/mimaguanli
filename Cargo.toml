@@ -6,6 +6,7 @@ members = [
     "crates/pm-crypto",
     "crates/pm-client-core",
     "crates/pm-server",
+    "crates/pm-wasm",
 ]
 
 [workspace.package]

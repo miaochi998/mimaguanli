@@ -33,6 +33,7 @@ pub fn build_router(state: AppState) -> Router {
     let api = Router::new()
         // 认证
         .route("/auth/prelogin", post(routes::auth::prelogin))
+        .route("/auth/status", get(routes::auth::status))
         .route("/auth/register", post(routes::auth::register))
         .route("/auth/login", post(routes::auth::login))
         .route("/auth/logout", post(routes::auth::logout))

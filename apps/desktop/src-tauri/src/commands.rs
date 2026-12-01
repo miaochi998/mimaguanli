@@ -9,9 +9,8 @@ use std::sync::Mutex;
 
 use pm_client_core::vault::{b64_decode, b64_encode};
 use pm_client_core::{ItemPlain, Session, SpaceEnvelope, UnlockBundle};
-use pm_core::{mask, Field, FieldKind, Item, ParsedCard, Role, SearchIndex};
+use pm_core::{Item, Role, SearchIndex};
 use pm_crypto::{kdf, KdfParams};
-use serde::Serialize;
 use tauri::State;
 use uuid::Uuid;
 
@@ -39,180 +38,19 @@ impl AppState {
 }
 
 // ---------------------------------------------------------------------------
-// 返回给前端的视图类型
+// 视图与展示转换来自 pm-client-core::view —— 桌面端与 Web 端共用同一套打码规则
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Serialize)]
-pub struct SpaceView {
-    pub id: String,
-    pub name: String,
-    pub role: String,
-    pub locked: bool,
-}
+pub use pm_client_core::view::{ItemDetailView, ItemView, SectionView, SessionInfo, SpaceView};
 
-#[derive(Debug, Serialize)]
-pub struct FieldView {
-    pub label: String,
-    /// 已打码的展示值
-    pub masked: String,
-    pub kind: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct SectionView {
-    pub title: Option<String>,
-    pub fields: Vec<FieldView>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct ItemView {
-    pub id: String,
-    pub space_id: String,
-    pub space_name: String,
-    pub title: String,
-    pub preview: String,
-    pub tags: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct ItemDetailView {
-    pub id: String,
-    pub title: String,
-    pub space_name: String,
-    pub raw_text: String,
-    pub sections: Vec<SectionView>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct SessionInfo {
-    pub email: String,
-    pub display_name: String,
-    pub spaces: Vec<SpaceView>,
-    pub item_count: usize,
-}
-
-// ---------------------------------------------------------------------------
-// 展示转换
-// ---------------------------------------------------------------------------
-
-fn kind_str(k: FieldKind) -> &'static str {
-    match k {
-        FieldKind::Password => "password",
-        FieldKind::Phone => "phone",
-        FieldKind::Email => "email",
-        FieldKind::Account => "account",
-        FieldKind::Sensitive => "sensitive",
-        FieldKind::Plain => "plain",
-    }
-}
-
-/// 把解析结果转成「分组 + 打码字段」，同时返回字段引用以便 reveal 时定位。
-fn build_sections(p: &ParsedCard) -> (Vec<SectionView>, Vec<Vec<&Field>>) {
-    let mut views = Vec::new();
-    let mut refs: Vec<Vec<&Field>> = Vec::new();
-
-    let top: Vec<&Field> = p.fields.iter().filter(|f| f.section.is_none()).collect();
-    if !top.is_empty() {
-        views.push(SectionView {
-            title: None,
-            fields: top
-                .iter()
-                .map(|f| FieldView {
-                    label: f.label.clone(),
-                    masked: mask(f.kind, &f.value),
-                    kind: kind_str(f.kind).to_string(),
-                })
-                .collect(),
-        });
-        refs.push(top);
-    }
-
-    for s in &p.sections {
-        let fs: Vec<&Field> = s.fields.iter().collect();
-        views.push(SectionView {
-            title: Some(s.title.clone()),
-            fields: fs
-                .iter()
-                .map(|f| FieldView {
-                    label: f.label.clone(),
-                    masked: mask(f.kind, &f.value),
-                    kind: kind_str(f.kind).to_string(),
-                })
-                .collect(),
-        });
-        refs.push(fs);
-    }
-
-    (views, refs)
-}
-
-fn space_name(session: &Session, space_id: Uuid) -> String {
-    session
-        .spaces()
-        .find(|s| s.id == space_id)
-        .map(|s| s.name.clone())
-        .unwrap_or_default()
-}
-
-fn item_view(session: &Session, item: &Item) -> ItemView {
-    let parsed = item.parsed();
-
-    // 预览：取前两个非 Plain 字段的打码值，让用户不点进去也能认出来
-    let mut bits: Vec<String> = Vec::new();
-    for f in parsed
-        .fields
-        .iter()
-        .filter(|f| f.kind != FieldKind::Plain)
-        .take(2)
-    {
-        bits.push(format!("{} {}", f.label, mask(f.kind, &f.value)));
-    }
-    if bits.is_empty() {
-        bits.push(
-            item.raw_text
-                .lines()
-                .next()
-                .unwrap_or("")
-                .chars()
-                .take(40)
-                .collect(),
-        );
-    }
-
-    ItemView {
-        id: item.id.to_string(),
-        space_id: item.space_id.to_string(),
-        space_name: space_name(session, item.space_id),
-        title: if item.title.is_empty() {
-            parsed.title.unwrap_or_else(|| "（无标题）".into())
-        } else {
-            item.title.clone()
-        },
-        preview: bits.join(" · "),
-        tags: item.tags.clone(),
-    }
-}
-
+/// 从内部状态构造会话信息（内部辅助，不是命令）。
 fn session_info(inner: &Inner) -> Option<SessionInfo> {
-    let s = inner.session.as_ref()?;
-    Some(SessionInfo {
-        email: inner.email.clone(),
-        display_name: if inner.display_name.is_empty() {
-            inner.email.clone()
-        } else {
-            inner.display_name.clone()
-        },
-        spaces: s
-            .spaces()
-            .map(|sp| SpaceView {
-                id: sp.id.to_string(),
-                name: sp.name.clone(),
-                role: sp.role.as_str().to_string(),
-                locked: sp.locked,
-            })
-            .collect(),
-        item_count: s.items().len(),
-    })
+    let session = inner.session.as_ref()?;
+    Some(pm_client_core::view::session_info(
+        session,
+        &inner.email,
+        &inner.display_name,
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -355,7 +193,10 @@ pub fn app_search(
     let owned: Vec<Item> = filtered.into_iter().cloned().collect();
 
     if query.trim().is_empty() {
-        return Ok(owned.iter().map(|i| item_view(session, i)).collect());
+        return Ok(owned
+            .iter()
+            .map(|i| pm_client_core::view::item_view(session, i))
+            .collect());
     }
 
     let index = SearchIndex::build(&owned);
@@ -363,7 +204,7 @@ pub fn app_search(
 
     Ok(hits
         .iter()
-        .map(|h| item_view(session, &owned[h.item_pos]))
+        .map(|h| pm_client_core::view::item_view(session, &owned[h.item_pos]))
         .collect())
 }
 
@@ -381,7 +222,7 @@ pub fn app_item_detail(
     };
 
     let parsed = item.parsed();
-    let (sections, _) = build_sections(&parsed);
+    let (sections, _) = pm_client_core::view::build_sections(&parsed);
 
     Ok(Some(ItemDetailView {
         id: item.id.to_string(),
@@ -390,7 +231,7 @@ pub fn app_item_detail(
         } else {
             item.title.clone()
         },
-        space_name: space_name(session, item.space_id),
+        space_name: pm_client_core::view::space_name(session, item.space_id),
         raw_text: item.raw_text.clone(),
         sections,
     }))
@@ -416,7 +257,7 @@ pub async fn app_reveal(
             .ok_or("卡片不存在")?;
 
         let parsed = item.parsed();
-        let (_, refs) = build_sections(&parsed);
+        let (_, refs) = pm_client_core::view::build_sections(&parsed);
 
         let field = refs
             .get(section_idx)
@@ -439,6 +280,78 @@ pub async fn app_reveal(
     }
 
     Ok(plain)
+}
+
+#[tauri::command]
+pub async fn app_create_space(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<SpaceView, String> {
+    if name.trim().is_empty() {
+        return Err("空间名不能为空".into());
+    }
+
+    let space_id = Uuid::new_v4();
+
+    // 锁内：生成空间密钥、加密空间名、用自己公钥封装
+    let (name_enc_b64, enc_space_key_b64, api) = {
+        let inner = state.inner.lock().map_err(|_| "状态锁中毒".to_string())?;
+        let session = inner.session.as_ref().ok_or("未登录")?;
+
+        let space_key: [u8; 32] = pm_crypto::random_bytes();
+
+        let name_enc = pm_crypto::aead::seal(
+            &space_key,
+            &pm_crypto::aad::space(&space_id.to_string()),
+            name.as_bytes(),
+        )
+        .map_err(|e| format!("加密空间名失败：{e}"))?;
+
+        let enc_space_key = pm_crypto::wrap::wrap_space_key(
+            &session.public_key(),
+            &space_key,
+            &pm_crypto::aad::wrap(&space_id.to_string(), session.user_id(), 1),
+        )
+        .map_err(|e| format!("封装空间密钥失败：{e}"))?;
+
+        (
+            pm_client_core::vault::b64_encode(&name_enc),
+            pm_client_core::vault::b64_encode(&enc_space_key),
+            inner.api.clone(),
+        )
+    };
+
+    let api = api.ok_or("未连接服务器")?;
+    api.create_space(&space_id.to_string(), &name_enc_b64, 1, &enc_space_key_b64)
+        .await?;
+
+    // 重新同步：这样 Session 才能解出自己刚建的空间密钥
+    let since = {
+        let inner = state.inner.lock().map_err(|_| "状态锁中毒".to_string())?;
+        inner.session.as_ref().ok_or("未登录")?.last_seq()
+    };
+    let batch = api.sync(since).await?;
+    {
+        let mut inner = state.inner.lock().map_err(|_| "状态锁中毒".to_string())?;
+        let session = inner.session.as_mut().ok_or("未登录")?;
+        session
+            .apply_sync(batch)
+            .map_err(|e| format!("同步合并失败：{e}"))?;
+    }
+
+    let inner = state.inner.lock().map_err(|_| "状态锁中毒".to_string())?;
+    let session = inner.session.as_ref().ok_or("未登录")?;
+    let sp = session
+        .spaces()
+        .find(|s| s.id == space_id)
+        .ok_or("空间创建后未能加载，请重试")?;
+
+    Ok(SpaceView {
+        id: sp.id.to_string(),
+        name: sp.name.clone(),
+        role: sp.role.as_str().to_string(),
+        locked: sp.locked,
+    })
 }
 
 #[tauri::command]
@@ -501,7 +414,7 @@ pub async fn app_create_item(
             .iter()
             .find(|i| i.id == item_id)
             .ok_or("刚创建的卡片不见了")?;
-        item_view(session, item)
+        pm_client_core::view::item_view(session, item)
     };
 
     Ok(view)
@@ -513,7 +426,7 @@ pub fn app_parse_preview(raw: String, title: String) -> Result<Vec<SectionView>,
     if !title.trim().is_empty() {
         parsed.title = Some(title);
     }
-    let (sections, _) = build_sections(&parsed);
+    let (sections, _) = pm_client_core::view::build_sections(&parsed);
     Ok(sections)
 }
 

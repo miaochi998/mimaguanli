@@ -15,10 +15,15 @@
 
 pub mod cache;
 pub mod vault;
+pub mod view;
 pub mod wire;
 
 pub use cache::{CacheData, CachedItem, CachedSpace};
 pub use vault::{Session, SpaceEnvelope, SyncBatch, UnlockBundle};
+pub use view::{
+    build_sections, item_detail, item_view, kind_str, session_info, FieldView, ItemDetailView,
+    ItemView, SectionView, SessionInfo, SpaceView,
+};
 pub use wire::{decode_plain, encode_plain, ItemPlain};
 
 #[derive(Debug, thiserror::Error)]

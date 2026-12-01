@@ -86,6 +86,8 @@ export const api = {
   createItem: (spaceId: string, title: string, rawText: string) =>
     invoke<ItemView>("app_create_item", { spaceId, title, rawText }),
 
+  createSpace: (name: string) => invoke<SpaceView>("app_create_space", { name }),
+
   sync: () => invoke<number>("app_sync"),
 
   parsePreview: (raw: string, title: string) =>
