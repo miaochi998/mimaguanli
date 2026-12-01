@@ -15,9 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 安装工具链
-        uses: dtolnay/rust-toolchain@stable
+      - name: 安装工具链（版本由 rust-toolchain.toml 固定）
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.99.0"
           components: rustfmt, clippy
 
       - name: 缓存依赖

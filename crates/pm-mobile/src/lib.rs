@@ -78,9 +78,11 @@ struct BundleJson {
 
 fn b64_decode(s: &str) -> Result<Vec<u8>, MobileError> {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-    URL_SAFE_NO_PAD.decode(s).map_err(|_| MobileError::BadArgument {
-        msg: "非法 base64url".into(),
-    })
+    URL_SAFE_NO_PAD
+        .decode(s)
+        .map_err(|_| MobileError::BadArgument {
+            msg: "非法 base64url".into(),
+        })
 }
 
 fn b64_encode(b: &[u8]) -> String {
@@ -104,18 +106,17 @@ impl MobileVault {
     /// 用主密码解锁。
     #[uniffi::constructor]
     pub fn unlock(password: String, bundle_json: String) -> Result<Arc<Self>, MobileError> {
-        let b: BundleJson =
-            serde_json::from_str(&bundle_json).map_err(|e| MobileError::Serialization {
-                msg: e.to_string(),
-            })?;
+        let b: BundleJson = serde_json::from_str(&bundle_json)
+            .map_err(|e| MobileError::Serialization { msg: e.to_string() })?;
 
         let salt_vec = b64_decode(&b.kdf_salt)?;
-        let salt: [u8; 16] = salt_vec
-            .as_slice()
-            .try_into()
-            .map_err(|_| MobileError::BadArgument {
-                msg: "kdf_salt 长度不对".into(),
-            })?;
+        let salt: [u8; 16] =
+            salt_vec
+                .as_slice()
+                .try_into()
+                .map_err(|_| MobileError::BadArgument {
+                    msg: "kdf_salt 长度不对".into(),
+                })?;
 
         let params = KdfParams {
             m_cost: b.kdf_params.m,
@@ -162,10 +163,8 @@ impl MobileVault {
 
     /// 合并同步数据（服务端 `/sync/changes` 原始 JSON）。
     pub fn apply_sync(&self, batch_json: String) -> Result<(), MobileError> {
-        let batch: SyncBatch =
-            serde_json::from_str(&batch_json).map_err(|e| MobileError::Serialization {
-                msg: e.to_string(),
-            })?;
+        let batch: SyncBatch = serde_json::from_str(&batch_json)
+            .map_err(|e| MobileError::Serialization { msg: e.to_string() })?;
         let mut s = self.session.lock().map_err(|_| MobileError::Locked)?;
         s.apply_sync(batch).map_err(err)
     }
@@ -190,9 +189,7 @@ impl MobileVault {
             .unwrap_or_default();
         let s = self.session.lock().map_err(|_| MobileError::Locked)?;
         let info = view::session_info(&s, &email, &name);
-        serde_json::to_string(&info).map_err(|e| MobileError::Serialization {
-            msg: e.to_string(),
-        })
+        serde_json::to_string(&info).map_err(|e| MobileError::Serialization { msg: e.to_string() })
     }
 
     /// 搜索，返回 JSON 数组。
@@ -224,9 +221,7 @@ impl MobileVault {
                 .collect()
         };
 
-        serde_json::to_string(&views).map_err(|e| MobileError::Serialization {
-            msg: e.to_string(),
-        })
+        serde_json::to_string(&views).map_err(|e| MobileError::Serialization { msg: e.to_string() })
     }
 
     /// 卡片详情，JSON；不存在返回空串。
@@ -239,9 +234,8 @@ impl MobileVault {
         match s.items().iter().find(|i| i.id == target) {
             Some(item) => {
                 let d = view::item_detail(&s, item);
-                serde_json::to_string(&d).map_err(|e| MobileError::Serialization {
-                    msg: e.to_string(),
-                })
+                serde_json::to_string(&d)
+                    .map_err(|e| MobileError::Serialization { msg: e.to_string() })
             }
             None => Ok(String::new()),
         }
@@ -353,14 +347,16 @@ pub fn parse_preview(raw: String, title: String) -> Result<String, MobileError> 
         parsed.title = Some(title);
     }
     let (sections, _) = view::build_sections(&parsed);
-    serde_json::to_string(&sections).map_err(|e| MobileError::Serialization {
-        msg: e.to_string(),
-    })
+    serde_json::to_string(&sections).map_err(|e| MobileError::Serialization { msg: e.to_string() })
 }
 
 /// 生成创建空间所需的密文材料，返回 JSON。
 #[uniffi::export]
-pub fn prepare_space(vault: Arc<MobileVault>, space_id: String, name: String) -> Result<String, MobileError> {
+pub fn prepare_space(
+    vault: Arc<MobileVault>,
+    space_id: String,
+    name: String,
+) -> Result<String, MobileError> {
     let s = vault.session.lock().map_err(|_| MobileError::Locked)?;
     let sid: Uuid = space_id.parse().map_err(|_| MobileError::BadArgument {
         msg: "空间 id 非法".into(),
@@ -389,7 +385,5 @@ pub fn prepare_space(vault: Arc<MobileVault>, space_id: String, name: String) ->
         "enc_space_key": b64_encode(&enc_space_key),
     });
 
-    serde_json::to_string(&out).map_err(|e| MobileError::Serialization {
-        msg: e.to_string(),
-    })
+    serde_json::to_string(&out).map_err(|e| MobileError::Serialization { msg: e.to_string() })
 }

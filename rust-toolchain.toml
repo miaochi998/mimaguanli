@@ -1,0 +1,5 @@
+# 固定 Rust 版本：本地与 CI 用同一版本，避免 rustfmt/clippy 规则漂移导致
+# 「本地 fmt 通过、CI 却报格式差异」这类无意义的红。
+[toolchain]
+channel = "1.99.0"
+components = ["rustfmt", "clippy"]
