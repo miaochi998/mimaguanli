@@ -47,7 +47,7 @@ jobs:
     permissions:
       contents: write
     name: 桌面端 → macOS dmg
-    runs-on: macos-14
+    runs-on: macos-latest
     # 私有仓库的 macOS runner 需要付费额度，免费账户上会被立即取消。
     # 设成允许失败：不阻塞 Windows / 安卓 / 镜像的发布。
     # 将来仓库转公开、或购买了额度，这里自然就能跑通。
