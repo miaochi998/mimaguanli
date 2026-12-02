@@ -248,6 +248,24 @@ wasm 625K，WASM 可经 HTTP 加载；镜像 157MB。Web 与 API 同源托管在
 验证策略：开发机 arm64，buildx 构建 amd64 需 qemu，Rust 编译 20 分钟无进展。
 改为本地用原生架构验证 Dockerfile 逻辑（COPY 路径/构建链/二进制能否起），
 amd64 的正确性交给原生 x86 的 CI。已写入 docs/09 §9.2。
+- [2026-12-01 22:34] [工作记录] v0.1.0 发布：DockerHub 镜像 + Windows MSI + Android APK，macOS 本地出包 — 回合 26 完成 v0.1.0 首次发布，并产出一份 14 问的部署阶段运维提问单。
+
+发布结果：
+- DockerHub：miaochi/mimaguanli:v0.1.0 与 latest（压缩 32MB）
+- GitHub Release v0.1.0：Windows MSI 3.4MB + Android APK 13.7MB
+- macOS universal dmg 6MB 本地构建完成，放在仓库 dist/ 下（上传 GitHub 因本机网络超时未成功）
+- 仓库内新文件：docs/运维对接-部署阶段.html（带一键复制按钮）
+
+release workflow 修复三处：
+1. 安卓 job 弃用 android-actions/setup-android@v3（在 runner 上失败），改用 runner 预装 SDK，
+   无预装 NDK 时才用 sdkmanager 安装
+2. 下游 job 加 `if: ${{ always() }}`：needs 里任一 job 失败（哪怕它 continue-on-error: true）
+   默认会让下游被 skip，导致上一轮 Release 整个没建
+3. 各构建 job 改用 softprops/action-gh-release 直接上传，并显式声明 permissions: contents: write；
+   去掉 actions/download-artifact 中转（该步骤连续 5 次重试失败）
+
+环境事实：私有仓库 + free 账户下 macOS runner 不可用（job 立即 cancelled）。
+macOS 产物改为本地构建。
 
 ## 经验教训 Lessons Learned
 
@@ -383,34 +401,44 @@ amd64 的正确性交给原生 x86 的 CI。已写入 docs/09 §9.2。
 3. 「镜像构建成功」不等于「镜像能用」。必须 `docker run` 起来再验证：健康检查状态、`/healthz`、静态首页、API 端点、关键静态资源（如 WASM）能否通过 HTTP 加载。这次正是靠实跑才确认「Web 与 API 同源托管在单容器内」这个设计真的成立。
 
 附带：多阶段 Dockerfile 里 `cargo build -p xxx` 仍会解析整个 workspace，因此所有成员的 Cargo.toml 都必须在构建上下文里（.dockerignore 不能把它们裁掉），否则 workspace 解析失败。
+- [2026-12-01 22:34] [经验教训] GitHub Actions 五条经验：私有仓库 macOS runner 需付费、needs 失败会传染、上传要 contents:write — GitHub Actions 发布流水线的五条经验（全部实测踩过）：
+
+1. **私有仓库的 macOS runner 需要付费额度**。free 账户 + 私有仓库时，macOS job 会被立即取消：日志里 started_at == completed_at、steps 列表为空、conclusion=cancelled。这不是 YAML 配置错误，看到这种「瞬间取消」先怀疑 runner 配额，而不是去改 workflow。对策：仓库转公开 / 本地构建 / 购买额度。
+
+2. **needs 的失败会传染**。即使被依赖的 job 声明了 `continue-on-error: true`，下游 job 仍会被默认 skip。要让「部分产物失败也照常发布」，下游必须写 `if: ${{ always() }}`。这一条不写，会出现「镜像和客户端都构建成功了，Release 却没创建」。
+
+3. 用 `softprops/action-gh-release` 在非中央 job 里上传产物时，该 job 必须声明 `permissions: contents: write`。默认的 GITHUB_TOKEN 在这些 job 上是只读的，上传会 403。
+
+4. `actions/download-artifact` 在部分时段会持续失败（本次连续 5 次重试都下载不下来）。与其在中央 job 汇总 artifact，不如让每个构建 job 用 softprops 直接上传到 Release——少一跳，也少一个故障点。
+
+5. 本机（国内网络）向 uploads.github.com 上传产物极易 408 超时，同样的文件在 GitHub runner 上上传很快。所以凡是需要进 GitHub Release 的产物，尽量让 CI 传，别在本地传。
+
+适用范围：使用 GitHub Actions 做多平台发布的项目。
 
 ## 行动指南 Action Guide
 
-- [2026-11-30 16:22] [行动指南] 下一步：M9 联调打包（M8 已完成，镜像实跑通过） — M8 已完成（回合 24），CI 绿，镜像实跑验证通过。
+- [2026-11-30 16:22] [行动指南] 下一步：等运维答复 + 并行做 M10 安全收尾（v0.1.0 已发布） — v0.1.0 已发布（回合 26）。M9 的「打包发布」部分完成，剩下的「真实环境部署」阻塞在运维。
 
-当前进度：M1~M8 ✅ → 下一步 M9 联调打包（真实环境）。代码侧功能已基本齐全。
+已产出的 v0.1.0 交付物：
+- DockerHub：`miaochi/mimaguanli:v0.1.0` 与 `latest`（压缩 32MB，amd64）
+- GitHub Release：https://github.com/miaochi998/mimaguanli/releases/tag/v0.1.0
+  - Windows `mimaguanli_0.1.0_x64_en-US.msi`（3.4MB）
+  - Android `app-debug.apk`（13.7MB，debug 签名）
+- macOS `mimaguanli_0.1.0_universal.dmg`（6MB）已本地构建，放在仓库 `dist/` 下；
+  上传 GitHub Release 因本机到 uploads.github.com 持续 408 超时而未成功
 
-已落地的发布设施：
-- `.github/workflows/release.yml`：tag v* 触发 → DockerHub 镜像 + macOS dmg + Windows msi + Android apk → GitHub Release
-- `docker/Dockerfile`：四阶段（wasm-builder → web-builder → server-builder → debian-slim 运行时）
-- `docker/docker-compose.yml`：Portainer 独立堆栈 + 外部网络 pm_pm-net
-- `scripts/set-version.sh`：tag 版本注入（已验证 0.2.0 → versionCode 200）
-- `CHANGELOG.md`、`.dockerignore`
+关键约束（新发现）：**私有仓库的 macOS runner 需要付费额度**，free 账户上 job 会被立即取消
+（started_at == completed_at、steps 为空）。这不是配置错误。三个选项：转公开仓库 /
+本地构建 dmg / 购买额度。已建议用户选「本地构建」。
 
-镜像实测结论（本地 arm64 构建）：容器 15 秒 healthy；/healthz 正常；GET / 返回 Web
-index.html（含严格 CSP）；/api/v1/auth/status 正常；静态产物完整（js 169K/css 5.4K/
-wasm 625K）且 WASM 可经 HTTP 加载；镜像 157MB。Web 与 API 同源托管在单容器内成立。
+下一步（两条并行）：
+1. 等运维回答《部署阶段提问单》（docs/运维对接-部署阶段.html，14 问）。优先级：
+   A1 镜像拉取可达性 → B1 Caddy 反代 → B3 /srv/pm/data 权限（uid 10001）→
+   C1 证书加 mima.bonnei.com → E1 Portainer 更新方式
+2. M10 安全收尾（不阻塞，可先做）：TOTP 两步验证、恢复码登录页面、剪贴板 30 秒
+   自动清除、全局快捷键一键遮蔽、审计查询界面
 
-M9 范围（真实环境联调）：
-1. 部署 pm-app 到 192.168.2.10（Portainer 堆栈，镜像用固定版本号）
-2. 验证 app.bonnei.com（三端）与 mima.bonnei.com（Web）访问
-3. 首次初始化 → 建管理员 → 桌面端/Web/安卓 三端连真实服务器做一轮完整业务验证
-4. 备份与恢复演练（取一份 /srv/pm/data/backup 的快照，验证可读）
-5. 打首个 tag v0.1.0 走完整发布流程
+运维答复后要做的事（M9 后半段）：部署到 .10 → 三端连真实服务器完整业务验证 →
+备份恢复演练 → 首次初始化建管理员。
 
-M9 前置（需运维/用户确认，均不阻塞继续写代码）：
-- 证书加入 mima.bonnei.com（现仅 app.bonnei.com 单域名）
-- 运维 Q1/Q4/Q5：源码如何送达 .10、.10 能否访 crates.io、Caddy 是否已配 reverse_proxy pm-app:8080
-- 安卓正式签名 keystore（当前产物是 debug 签名；keystore 一旦定下不能换）
-
-之后：M10 安全收尾（TOTP、恢复码页面、剪贴板自动清除、全局快捷键、审计查询界面）。
+未完成项：安卓正式签名 keystore（当前是 debug 签名，可安装可测试；keystore 一旦定下不能换）。
