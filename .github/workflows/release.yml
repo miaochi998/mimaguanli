@@ -225,7 +225,7 @@ jobs:
           {
             echo "## 账号记事本 ${GITHUB_REF_NAME}"
             echo ""
-            echo "服务端镜像：\`docker pull \${{ secrets.DOCKERHUB_USERNAME }}/mimaguanli:${GITHUB_REF_NAME}\`"
+            echo "服务端镜像：docker pull ${{ secrets.DOCKERHUB_USERNAME }}/mimaguanli:${GITHUB_REF_NAME}"
             echo ""
             echo "### 首次打开提示"
             echo "- macOS 提示「已损坏」：\`xattr -dr com.apple.quarantine /Applications/mimaguanli.app\`"
